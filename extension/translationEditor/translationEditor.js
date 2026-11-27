@@ -63,6 +63,7 @@ const teState = {
   bannerVersion: -1,
   submitPreviewBusy: false,
   targetFromFallback: false,
+  pendingRefreshAfterEdit: false,
 };
 
 const teElements = {
@@ -378,6 +379,10 @@ function teCreateRow(row) {
     if (teState.editingKey === row.key) {
       teState.editingKey = "";
       teTable.updatePinned();
+      if (teState.pendingRefreshAfterEdit) {
+        teState.pendingRefreshAfterEdit = false;
+        teLoadCurrentFile(true);
+      }
     }
     if (event.relatedTarget && element.contains(event.relatedTarget)) return;
     requestAnimationFrame(() => {
@@ -674,13 +679,13 @@ async function teCommitPendingSave() {
 function tePendingFreshnessKeys() {
   const freshness = teState.freshness;
   const confirmed = (key) => teState.rows.some((row) => row.key === key && row.reconfirmed);
-  // A missing key stops using the English fallback as soon as the user drafts
-  // a translation, even if the draft has not been submitted yet.
+  // A local draft for a key resolves the repository-side flag until the
+  // processor accepts the submission, even if the draft is not submitted yet.
   const translated = (key) => teState.rows.some((row) => row.key === key && row.edited && !!row.target);
   return {
     missing: (freshness?.missingKeys || []).filter((key) => !confirmed(key) && !translated(key)),
-    outdated: (freshness?.outdatedKeys || []).filter((key) => !confirmed(key)),
-    unverified: (freshness?.unverifiedKeys || []).filter((key) => !confirmed(key)),
+    outdated: (freshness?.outdatedKeys || []).filter((key) => !confirmed(key) && !translated(key)),
+    unverified: (freshness?.unverifiedKeys || []).filter((key) => !confirmed(key) && !translated(key)),
   };
 }
 
@@ -1164,6 +1169,8 @@ async function teApplyRoute(namespace = "") {
     else teElements.fileSelect.value = namespace;
   }
   await teLoadCurrentFile();
+  if (tePollAppliedKey) await teFinishAppliedRefresh();
+  teStartPendingPolling();
 }
 
 async function teGoHome() {
@@ -1230,6 +1237,8 @@ function teResetRowsToOriginal(rows) {
 
 async function teLoadCurrentFile(forcePrRefresh = false, silent = false, pollPrNumber = null, draftTarget = null, pollMode = false) {
   if (pollMode) return teLoadCurrentFileInner(forcePrRefresh, silent, pollPrNumber, draftTarget, pollMode);
+  // Any visible load already reflects the published state.
+  teState.pendingRefreshAfterEdit = false;
   teSetSidebarBusy(true);
   try {
     return await teLoadCurrentFileInner(forcePrRefresh, silent, pollPrNumber, draftTarget, pollMode);
@@ -1245,6 +1254,9 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
   const file = `${namespace}.json`;
   const seq = pollMode ? null : ++teLoadSeq;
   const isStale = () => seq !== null && seq !== teLoadSeq;
+  const markApplied = () => {
+    if (pollMode) tePollAppliedKey = teDraftKey(lang, file);
+  };
 
   if (!silent) {
     teElements.emptyState.textContent = i18n.t("translationEditor.loading");
@@ -1288,6 +1300,15 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
     if (!pollMode) {
       teState.draftWarning = "";
       teState.draftWarningKeys = [];
+      if (draft?.warning) {
+        teState.draftWarning = draft.warning;
+        teState.draftWarningKeys = draft.warningKeys || [];
+        try {
+          await teUpdateDraft(lang, file, { warning: null, warningKeys: [] });
+        } catch (_err) {
+          /* A stale warning is harmless; it is replaced on the next result. */
+        }
+      }
     }
     if (draft?.entries) {
       draft = { ...draft, entries: await teRemapDraftRenames(draft.entries, renames, source) };
@@ -1351,11 +1372,13 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
 
     let openPrs = [];
     let prLoadFailed = false;
+    let prMerged = false;
     try {
       if (pollPrNumber && !forcePrRefresh) {
         // A poll only checks the contributor's own PR. The full list is
         // refreshed only when that PR actually changed.
         const check = await teCheckPolledPr(pollPrNumber);
+        prMerged = check.pr?.merged === true;
         if (check.changed) openPrs = await teLoadOpenPrs(true);
         else {
           const stored = await browser.storage.local.get("translationPrCache");
@@ -1366,7 +1389,8 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
               teState.draftWarning = i18n.t("translationEditor.submitModal.failed", { error: `PR #${pollPrNumber} was closed without being merged` });
               teState.draftWarningKeys = [];
             }
-            await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries: draft.entries || {} });
+            const warning = i18n.t("translationEditor.submitModal.failed", { error: `PR #${pollPrNumber} was closed without being merged` });
+            await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries: draft.entries || {}, warning, warningKeys: [] });
             draft = null;
             openPrs = [];
           }
@@ -1393,7 +1417,7 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
       });
     }
 
-    if (draft?.status === "submitted" && draft.submissionIds?.length && !prLoadFailed) {
+    if (draft?.status === "submitted" && draft.submissionIds?.length && (!prLoadFailed || prMerged)) {
       const results = await teLoadSubmissionResults(draft.submissionIds.map((id) => ({ id, prNumber: draft.prNumber })));
       if (isStale()) return;
       if (results.length) {
@@ -1405,12 +1429,15 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
           // The result comment is only a hint; invalidate derived translation
           // caches so the next read is verified against an immutable ref.
           await teInvalidateLocaleSnapshot();
+          markApplied();
           if (isStale()) return;
           teResetRowsToOriginal(rows);
         } else {
+          const warning = failed.map((entry) => teSubmitStatusText(entry.result.status)).join(" | ");
+          const warningKeys = failed.flatMap((entry) => teParseResultKeys(entry.result.detail) || []);
           if (!pollMode) {
-            teState.draftWarning = failed.map((entry) => teSubmitStatusText(entry.result.status)).join(" | ");
-            teState.draftWarningKeys = failed.flatMap((entry) => teParseResultKeys(entry.result.detail) || []);
+            teState.draftWarning = warning;
+            teState.draftWarningKeys = warningKeys;
           }
           // A failed submission did not refresh the metadata hash, so the
           // per-key confirmation is no longer valid for this source state.
@@ -1425,9 +1452,16 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
             row.localOnly = false;
           });
           if (isStale()) return;
-          await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries });
+          await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries, warning, warningKeys });
           if (isStale()) return;
         }
+      } else if (prMerged) {
+        if (isStale()) return;
+        await teClearDraft(lang, file);
+        await teInvalidateOpenPrsCache();
+        await teInvalidateLocaleSnapshot();
+        markApplied();
+        teResetRowsToOriginal(rows);
       } else if (draft.prNumber) {
         // A submission merged before result comments existed (or while the
         // comment was not delivered) has no feedback to read. A merged PR is
@@ -1438,16 +1472,20 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
           if (pr?.merged) {
             if (isStale()) return;
             await teClearDraft(lang, file);
+            await teInvalidateOpenPrsCache();
+            await teInvalidateLocaleSnapshot();
+            markApplied();
             if (isStale()) return;
             teResetRowsToOriginal(rows);
           } else if (pr?.state === "closed") {
             if (isStale()) return;
+            const warning = i18n.t("translationEditor.submitModal.failed", { error: `PR #${draft.prNumber} was closed without being merged` });
             if (!pollMode) {
-              teState.draftWarning = i18n.t("translationEditor.submitModal.failed", { error: `PR #${draft.prNumber} was closed without being merged` });
+              teState.draftWarning = warning;
               teState.draftWarningKeys = [];
             }
             const entries = (await teLoadDraft(lang, file))?.entries || {};
-            await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries });
+            await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries, warning, warningKeys: [] });
             if (isStale()) return;
             teApplyPrState(rows, lang, namespace, []);
           }
@@ -1609,6 +1647,35 @@ function teSubmitFileRow(file) {
   return row;
 }
 
+async function teResolveFinishedSubmission(lang, file, draft, pr) {
+  if (draft.submissionIds?.length) {
+    try {
+      const results = await teLoadSubmissionResults(draft.submissionIds.map((id) => ({ id, prNumber: draft.prNumber })));
+      if (results.length) {
+        if (results.every((entry) => ["applied", "already-applied"].includes(entry.result.status))) {
+          await teClearDraft(lang, file);
+          await teInvalidateOpenPrsCache();
+          return;
+        }
+        const warning = results
+          .filter((entry) => !["applied", "already-applied"].includes(entry.result.status))
+          .map((entry) => teSubmitStatusText(entry.result.status))
+          .join(" | ");
+        const warningKeys = results.flatMap((entry) => teParseResultKeys(entry.result.detail) || []);
+        const entries = (await teLoadDraft(lang, file))?.entries || draft.entries || {};
+        await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries, warning, warningKeys });
+        return;
+      }
+    } catch (_err) {
+      // Result comments are optional once the PR itself is resolved.
+    }
+  }
+  const warning = pr?.merged ? "" : i18n.t("translationEditor.submitModal.failed", { error: `PR #${draft.prNumber} was closed without being merged` });
+  // Keep the contributor's text, but release the submitted lock.
+  const entries = (await teLoadDraft(lang, file))?.entries || draft.entries || {};
+  await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries, warning, warningKeys: [] });
+}
+
 function teShowSubmitModal({ lang, files, blocked = [], errors, warnings, issues = [] }) {
   const body = document.createElement("div");
   const keyCount = files.reduce((count, file) => count + file.keys.length, 0);
@@ -1672,8 +1739,32 @@ function teShowSubmitModal({ lang, files, blocked = [], errors, warnings, issues
     // Every translation PR uses the same fork branch. A second submission
     // would be merged into the still-open PR and make the first one look lost.
     const drafts = await teLoadAllDrafts();
-    const openSubmission = Object.values(drafts || {}).find((draft) => draft?.status === "submitted" && draft?.prNumber);
-    if (openSubmission) {
+    const openSubmissions = [];
+    for (const [key, draft] of Object.entries(drafts || {})) {
+      if (draft?.status !== "submitted" || !draft?.prNumber) continue;
+      let pr;
+      try {
+        pr = await githubContributeService.request(`/repos/${TE_REPO.owner}/${TE_REPO.name}/pulls/${draft.prNumber}`, { cache: "no-store" }, token);
+      } catch (err) {
+        status.textContent = i18n.t("translationEditor.submitModal.failed", { error: `PR #${draft.prNumber}: ${err.message}` });
+        confirm.disabled = false;
+        return;
+      }
+      if (pr?.state === "closed") {
+        const parsed = teParseDraftKey(key);
+        if (parsed) {
+          try {
+            await teResolveFinishedSubmission(parsed.lang, parsed.file, draft, pr);
+          } catch (_err) {
+            // A storage failure must not re-lock a PR the repository resolved.
+          }
+          continue;
+        }
+      }
+      openSubmissions.push(draft);
+    }
+    if (openSubmissions.length) {
+      const openSubmission = openSubmissions[0];
       await showAlert(i18n.t("translationEditor.submitModal.openPrExists", { number: openSubmission.prNumber }), openSubmission.prUrl || "", "warn");
       confirm.disabled = false;
       return;
@@ -2085,6 +2176,8 @@ function teShowImportModal({ acceptedByLang, rejected, errors, acceptedCount }) 
   confirm.textContent = i18n.t("translationEditor.importModal.confirm");
   confirm.addEventListener("click", async () => {
     confirm.disabled = true;
+    // A pending debounced save would otherwise overwrite the imported entries.
+    await teCommitPendingSave();
     for (const [lang, drafts] of Object.entries(acceptedByLang)) {
       for (const [namespace, entries] of Object.entries(drafts)) {
         const file = `${namespace}.json`;
@@ -2120,21 +2213,44 @@ let tePendingPollDelay = TE_PENDING_POLL_MS;
 let tePendingPollActive = false;
 let tePollTargetFromFallback = false;
 let tePollDraftKey = null;
+let tePollAppliedKey = null;
 let tePollBusy = false;
+
+async function teFinishAppliedRefresh(editingFile = "") {
+  const appliedKey = tePollAppliedKey;
+  if (!appliedKey) return true;
+  try {
+    // A verified result means the published files changed. Bypass the
+    // background locale cache, which may still hold the old snapshot.
+    teState.languages = await teLoadGithubLanguages(true, true);
+    await teRefreshLanguageDraftStats(teState.languages);
+    if (teIsHomeActive()) teRenderHome();
+    else if (!teState.editingKey || appliedKey !== editingFile) await teLoadCurrentFile(true);
+    else teState.pendingRefreshAfterEdit = true;
+    tePollAppliedKey = null;
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
 
 async function tePollPendingSubmissions() {
   // Hidden tabs do no network work; visibilitychange triggers an immediate
   // catch-up round when the editor becomes visible again.
-  if (document.hidden || teIsHomeActive() || tePollBusy) return;
+  if (document.hidden || teIsHomeActive() || tePollBusy) return true;
   tePollBusy = true;
   try {
     const drafts = await teLoadAllDrafts();
     const submittedEntry = Object.entries(drafts || {}).find(([, draft]) => draft?.status === "submitted" && draft?.submissionIds?.length);
     const submitted = submittedEntry?.[1];
     if (submittedEntry) tePollDraftKey = teParseDraftKey(submittedEntry[0]);
+    const editingFile = teState.currentLang && teState.currentFile ? `${teState.currentLang}/${teState.currentFile}` : "";
+    // A previously applied result still needs a UI refresh even after its
+    // draft is gone. Keep the poll alive until that refresh succeeds.
+    if (tePollAppliedKey && !submitted && !(await teFinishAppliedRefresh(editingFile))) return true;
     // Keep polling after the draft is cleared until the manifest snapshot
     // actually contains the published language files.
-    const hasPending = !!submitted || teState.targetFromFallback || tePollTargetFromFallback;
+    const hasPending = !!submitted || teState.targetFromFallback || tePollTargetFromFallback || !!tePollAppliedKey;
     if (!hasPending) {
       tePendingPollActive = false;
       tePollTargetFromFallback = false;
@@ -2142,15 +2258,18 @@ async function tePollPendingSubmissions() {
       if (tePendingPollTimer) clearTimeout(tePendingPollTimer);
       tePendingPollTimer = null;
       tePendingPollDelay = TE_PENDING_POLL_MS;
-      return;
+      return false;
     }
     tePendingPollActive = true;
     // Back off while a submission stays pending: 15s -> 30s -> 60s.
     tePendingPollDelay = Math.min(tePendingPollDelay * 2, TE_PENDING_POLL_MAX_MS);
-    // Never refresh mid-edit
-    if (teState.editingKey) return;
+    // Only skip when the poll target is the file being edited; a submitted
+    // draft for another file can still be resolved in the background.
+    if (teState.editingKey && tePollDraftKey && `${tePollDraftKey.lang}/${tePollDraftKey.file}` === editingFile) return true;
     await teCommitPendingSave();
     await teLoadCurrentFile(false, true, submitted?.prNumber || null, tePollDraftKey, true);
+    if (tePollAppliedKey && !(await teFinishAppliedRefresh(editingFile))) return true;
+    return true;
   } catch (_err) {
     // Transient network errors: the next tick retries.
   } finally {
@@ -2163,8 +2282,13 @@ function teSchedulePendingPoll(delay = tePendingPollDelay) {
   const wait = Math.max(delay, teRateLimitPollDelay());
   tePendingPollTimer = setTimeout(async () => {
     tePendingPollTimer = null;
-    await tePollPendingSubmissions();
-    if (!document.hidden) teSchedulePendingPoll();
+    let keepPolling = true;
+    try {
+      keepPolling = await tePollPendingSubmissions();
+    } catch (_err) {
+      keepPolling = true;
+    }
+    if (keepPolling) teSchedulePendingPoll();
   }, wait);
 }
 
@@ -2275,15 +2399,15 @@ function teBindEvents() {
       if (teState.saveTimer) teCommitPendingSave();
       return;
     }
-    // Visible again: run a catch-up round immediately instead of waiting for
-    // the backed-off timer to fire.
-    if (tePendingPollActive) {
-      if (tePendingPollTimer) clearTimeout(tePendingPollTimer);
-      tePendingPollTimer = null;
-      tePollPendingSubmissions().finally(() => {
-        if (!document.hidden) teSchedulePendingPoll();
-      });
-    }
+    // Visible again: run a catch-up round regardless of whether an earlier
+    // tick managed to mark polling active (a hidden tick may never have run).
+    if (tePendingPollTimer) clearTimeout(tePendingPollTimer);
+    tePendingPollTimer = null;
+    tePollPendingSubmissions()
+      .then((keepPolling) => {
+        if (keepPolling) teSchedulePendingPoll();
+      })
+      .catch(() => teSchedulePendingPoll());
   });
   window.addEventListener("pagehide", () => {
     if (teState.saveTimer) teCommitPendingSave();

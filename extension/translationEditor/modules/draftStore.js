@@ -74,7 +74,7 @@ async function teSaveDraft(lang, file, entries) {
   const changed = !previous.entries || JSON.stringify(previous.entries) !== JSON.stringify(entries);
   const draft = {
     ...previous,
-    ...(changed ? { status: "draft", prUrl: "", prNumber: null } : {}),
+    ...(changed ? { status: "draft", prUrl: "", prNumber: null, warning: null, warningKeys: [] } : {}),
     updatedAt: new Date().toISOString(),
     entries,
   };

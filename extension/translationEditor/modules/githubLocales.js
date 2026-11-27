@@ -222,8 +222,8 @@ function teManifestIsValid(manifest) {
   return teManifestIsValidForBase(manifest, TE_LOCALES_RAW_ROOT);
 }
 
-async function teFetchManifest() {
-  const head = await teResolveLocalesHead();
+async function teFetchManifest(force = false) {
+  const head = await teResolveLocalesHead(force);
   if (head.ok && head.sha) {
     try {
       const result = await teFetchRawAtRef({
@@ -231,7 +231,7 @@ async function teFetchManifest() {
         repo: TE_REPO.name,
         sha: head.sha,
         path: "runtime/manifest.json",
-        allowStale: true,
+        allowStale: !force,
       });
       const manifest = JSON.parse(result.text);
       if (!teManifestIsValid(manifest)) throw new Error(i18n.t("translationEditor.error.invalidManifest"));
@@ -408,8 +408,8 @@ function teWordsToTranslate(sourceFlat, metaKeys) {
 // Progress must use the authoritative English source, not the derived mirror
 // stored in the runtime cache. Otherwise newly added keys are invisible to the
 // dropdown while the editor already counts them.
-async function teFetchAllSources(manifest = null) {
-  const head = await teResolveSourceHead();
+async function teFetchAllSources(manifest = null, force = false) {
+  const head = await teResolveSourceHead(force);
   const entries = await Promise.all(
     TE_NAMESPACES.map(async (namespace) => {
       try {
@@ -534,22 +534,22 @@ function teBuildLanguageEntry(lang, metadata, stats) {
   };
 }
 
-async function teLoadGithubLanguages() {
-  const cache = await teReadLocaleCache();
-  if (!cache?.metadata?.content || !cache.langs || !Object.keys(cache.langs).length) return teLoadGithubLanguagesLive();
+async function teLoadGithubLanguages(forceLive = false, force = false) {
+  const cache = forceLive ? null : await teReadLocaleCache();
+  if (!cache?.metadata?.content || !cache.langs || !Object.keys(cache.langs).length) return teLoadGithubLanguagesLive(force);
   const metadata = cache.metadata.content;
   const langs = teRegisteredLanguages(metadata);
-  const manifest = await teFetchManifest();
-  const sources = await teFetchAllSources(manifest);
-  if (!sources.extension) return teLoadGithubLanguagesLive();
+  const manifest = await teFetchManifest(force);
+  const sources = await teFetchAllSources(manifest, force);
+  if (!sources.extension) return teLoadGithubLanguagesLive(force);
   const drafts = await teLoadAllDrafts();
   const statsByLang = await teLanguageProgressValues(langs, metadata, sources, manifest, drafts);
   return langs.map((lang) => teBuildLanguageEntry(lang, metadata, statsByLang[lang]));
 }
 
-async function teLoadGithubLanguagesLive() {
-  const [metadata, manifest, drafts] = await Promise.all([teFetchGithubJson("locales/languages.json"), teFetchManifest(), teLoadAllDrafts()]);
-  const sources = await teFetchAllSources(manifest);
+async function teLoadGithubLanguagesLive(force = false) {
+  const [metadata, manifest, drafts] = await Promise.all([teFetchGithubJson("locales/languages.json"), teFetchManifest(force), teLoadAllDrafts()]);
+  const sources = await teFetchAllSources(manifest, force);
   const langs = teRegisteredLanguages(metadata);
   const statsByLang = await teLanguageProgressValues(langs, metadata, sources, manifest, drafts);
 

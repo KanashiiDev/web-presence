@@ -17,8 +17,11 @@ function teComputeStatus(row) {
   // The contributor explicitly confirmed that the old translation is still
   // correct for the new English source.
   if (row.reconfirmed && stale) return "Translated";
-  const mainChanged = row.edited && (row.draftSourceHash !== row.currentSourceHash || (row.draftBaseTargetHash && row.draftBaseTargetHash !== row.currentTargetHash));
-  if (mainChanged) return "Outdated";
+  const sourceMatches = row.draftSourceHash === row.currentSourceHash;
+  const targetMatches = !row.draftBaseTargetHash || row.draftBaseTargetHash === row.currentTargetHash;
+  // A fresh local draft resolves stale repository metadata until submission.
+  if (stale && row.edited && sourceMatches && targetMatches) return "Translated";
+  if (row.edited && (!sourceMatches || !targetMatches)) return "Outdated";
   if (stale) return "Outdated";
   return row.target ? "Translated" : "Untranslated";
 }
