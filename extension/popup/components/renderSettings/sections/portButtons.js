@@ -311,22 +311,9 @@ async function buildPortButtons(container) {
 
   debugWrap.append(btnDebug, btnDebugSection);
 
-  let factoryTimer = null;
-
   btnFactory.onclick = async () => {
     const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
-    const result = await factoryReset(activeTab);
-
-    if (result?.needConfirm) {
-      btnFactory.textContent = i18n.t("settings.factory_confirm");
-      btnFactory.classList.add("active");
-
-      clearTimeout(factoryTimer);
-      factoryTimer = setTimeout(() => {
-        btnFactory.textContent = i18n.t("settings.factory");
-        btnFactory.classList.remove("active");
-      }, 5000);
-    }
+    await factoryReset(activeTab);
   };
 
   buttonsWrapper.append(btnPriority, btnLastFm, btnParserManager, btnTranslationEditor, btnBackup, wikiWrap, debugWrap, btnFactory);

@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "Web Presence für Discord"
+  },
+  "extDescription": {
+    "message": "Zeige deine Web-Präsenz auf Discord!"
+  },
+  "contextMenuFullPage": {
+    "message": "Vollseitenansicht öffnen"
+  },
+  "contextMenuRestartExtension": {
+    "message": "Erweiterung neu starten"
+  }
+}

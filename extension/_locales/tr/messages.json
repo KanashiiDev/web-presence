@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "Discord için Web Presence"
+  },
+  "extDescription": {
+    "message": "Web varlığını Discord'da göster!"
+  },
+  "contextMenuFullPage": {
+    "message": "Tam sayfada aç"
+  },
+  "contextMenuRestartExtension": {
+    "message": "Uzantıyı yeniden başlat"
+  }
+}

@@ -44,11 +44,6 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
     "sendAction",
     "handlePendingTabReload",
     "restartExtension",
-    "toggleDebugMode",
-    "factoryResetConfirm",
-    "factoryResetTimer",
-    "factoryResetTimeout",
-    "factoryReset",
     "splitAndTrim",
   ]);
 

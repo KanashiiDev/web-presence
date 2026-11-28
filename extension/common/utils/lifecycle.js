@@ -65,32 +65,15 @@ async function toggleDebugMode() {
 }
 
 // Factory Reset
-let factoryResetConfirm = false;
-let factoryResetTimer = null;
-const factoryResetTimeout = 5000;
-
 async function factoryReset(tab) {
-  if (!factoryResetConfirm) {
-    factoryResetConfirm = true;
+  const confirmed = await showConfirm("", {
+    type: "danger",
+    heading: i18n.t("settings.factory_confirm"),
+    labelOk: i18n.t("common.confirm"),
+    body: "",
+  });
 
-    if (factoryResetTimer) {
-      clearTimeout(factoryResetTimer);
-    }
-
-    factoryResetTimer = setTimeout(() => {
-      factoryResetConfirm = false;
-      factoryResetTimer = null;
-    }, factoryResetTimeout);
-
-    return { needConfirm: true };
-  }
-
-  // Factory Reset Action
-  factoryResetConfirm = false;
-  if (factoryResetTimer) {
-    clearTimeout(factoryResetTimer);
-    factoryResetTimer = null;
-  }
+  if (!confirmed) return;
 
   try {
     await browser.storage.local.clear();

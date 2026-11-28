@@ -2413,19 +2413,13 @@ const setupListeners = () => {
       // Create the menus
       await createMenu({
         id: "fullPageMode",
-        title: "Open in full page",
+        title: browser.i18n.getMessage("contextMenuFullPage"),
         contexts: [contextType],
       });
 
       await createMenu({
         id: "reloadExtension",
-        title: "Restart the extension (Page Reload Required)",
-        contexts: [contextType],
-      });
-
-      await createMenu({
-        id: "toggleDebugMode",
-        title: "Toggle Debug Mode (Check Developer Console)",
+        title: browser.i18n.getMessage("contextMenuRestartExtension"),
         contexts: [contextType],
       });
 
@@ -2454,11 +2448,6 @@ const setupListeners = () => {
     // Restart Extension Action
     if (info.menuItemId === "reloadExtension") {
       await restartExtension();
-    }
-
-    // Toggle Debug Mode Action
-    if (info.menuItemId === "toggleDebugMode") {
-      await toggleDebugMode();
     }
   });
 };
