@@ -1301,17 +1301,20 @@ async function loadAllSavedUserParsers() {
   for (const data of parserArray) {
     if (!data.selectors || !data.domain) continue;
 
-    const get = (key) => {
+    const getParsed = (key) => {
       try {
         const sel = data.selectors[key];
-        if (!sel) return null;
-        const { cleanSelector } = parseIgnoreSelector(sel);
-        return querySelectorDeep(cleanSelector);
+        if (!sel) return { elem: null, parsed: null };
+        const parsed = parseIgnoreSelector(sel);
+        const elem = querySelectorDeep(parsed.cleanSelector);
+        return { elem: elem ? resolveTarget(elem, parsed) : null, parsed };
       } catch (e) {
         logError(`[mainParser:loadAllSavedUserParsers]: Selector error for key "${key}" in domain "${data.domain}":`, e);
-        return null;
+        return { elem: null, parsed: null };
       }
     };
+
+    const get = (key) => getParsed(key).elem;
 
     const rawDomain = Array.isArray(data.domain) ? data.domain[0] : data.domain;
     const hostname = (typeof rawDomain === "string" ? rawDomain : String(rawDomain)).toLowerCase();
@@ -1340,11 +1343,18 @@ async function loadAllSavedUserParsers() {
           const artist = artistRaw ? artistRaw : "-1";
           const source = getText(data.selectors["source"]) || getPlainText(data.selectors["source"]) || "";
           const image = getImage(data.selectors["image"]);
-          const link = getSafeHref(get, "link", data.link || data.songUrl || location.href);
-          const buttonLink = getSafeHref(get, "buttonLink", data.selectors.buttonLink);
-          const buttonText = getSafeText(get, "buttonText", data.selectors.buttonText);
-          const buttonLink2 = getSafeHref(get, "buttonLink2", data.selectors.buttonLink2);
-          const buttonText2 = getSafeText(get, "buttonText2", data.selectors.buttonText2);
+          const parsedText = (entry) => (entry.elem ? extractText(entry.elem, entry.parsed) : "");
+          const linkParsed = getParsed("link");
+          const buttonLinkParsed = getParsed("buttonLink");
+          const buttonTextParsed = getParsed("buttonText");
+          const buttonLink2Parsed = getParsed("buttonLink2");
+          const buttonText2Parsed = getParsed("buttonText2");
+
+          const link = getSafeHref(() => linkParsed.elem, "link", data.link || data.songUrl || location.href, linkParsed.parsed?.attr);
+          const buttonLink = getSafeHref(() => buttonLinkParsed.elem, "buttonLink", data.selectors.buttonLink, buttonLinkParsed.parsed?.attr);
+          const buttonText = parsedText(buttonTextParsed) || data.selectors.buttonText || null;
+          const buttonLink2 = getSafeHref(() => buttonLink2Parsed.elem, "buttonLink2", data.selectors.buttonLink2, buttonLink2Parsed.parsed?.attr);
+          const buttonText2 = parsedText(buttonText2Parsed) || data.selectors.buttonText2 || null;
 
           return {
             title,

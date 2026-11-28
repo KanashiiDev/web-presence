@@ -49,10 +49,10 @@ const getSafeText = (getFn, key, fallback) => {
 };
 
 // Helper function to safely get href
-const getSafeHref = (getFn, key, fallback) => {
+const getSafeHref = (getFn, key, fallback, attr = "href") => {
   try {
     const el = getFn(key);
-    let raw = el?.getAttribute?.("href") ?? fallback;
+    let raw = el?.getAttribute?.(attr) ?? fallback;
 
     try {
       raw = new URL(raw, location.origin).href;

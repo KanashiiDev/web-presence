@@ -126,13 +126,14 @@ function startPreviewLoop(shadow, editMode) {
 // Preview Update
 async function updatePreview(shadow, editMode) {
   const getValue = (id) => shadow.getElementById(id)?.value?.trim();
-  const getElement = (rawSelector) => {
-    if (!rawSelector) return null;
-    const { cleanSelector } = parseIgnoreSelector(rawSelector);
+  const getParsedElement = (rawSelector) => {
+    if (!rawSelector) return { elem: null, parsed: null };
+    const parsed = parseIgnoreSelector(rawSelector);
     try {
-      return querySelectorDeep(cleanSelector);
+      const elem = querySelectorDeep(parsed.cleanSelector);
+      return { elem: elem ? resolveTarget(elem, parsed) : null, parsed };
     } catch {
-      return null;
+      return { elem: null, parsed };
     }
   };
 
@@ -174,12 +175,13 @@ async function updatePreview(shadow, editMode) {
   };
 
   // Get elements
-  const elements = {
-    link: getElement(selectors.link),
-    buttonLink: getElement(selectors.buttonLink),
-    buttonLink2: getElement(selectors.buttonLink2),
-    isPlaying: getElement(selectors.isPlaying),
+  const parsedElements = {
+    link: getParsedElement(selectors.link),
+    buttonLink: getParsedElement(selectors.buttonLink),
+    buttonLink2: getParsedElement(selectors.buttonLink2),
+    isPlaying: getParsedElement(selectors.isPlaying),
   };
+  const elements = Object.fromEntries(Object.entries(parsedElements).map(([key, value]) => [key, value.elem]));
 
   // Text Values
   let texts = {
@@ -246,7 +248,7 @@ async function updatePreview(shadow, editMode) {
   const setLink = () => {
     const el = details.querySelector(".link");
     const stringFallback = isHttpUrl(selectors.link) ? selectors.link : location.origin;
-    const href = getSafeHref(() => elements.link, "link", stringFallback) ?? stringFallback;
+    const href = getSafeHref(() => elements.link, "link", stringFallback, parsedElements.link.parsed?.attr) ?? stringFallback;
     const linkText = t("selector.preview.open", { source: texts.source });
     if (el) {
       if (el.href !== href) el.href = href;
@@ -254,10 +256,10 @@ async function updatePreview(shadow, editMode) {
     }
   };
 
-  const setButtons = ({ linkElement, fallbackUrl, buttonText, buttonSelector = "#customButton" }) => {
+  const setButtons = ({ linkElement, linkAttr, fallbackUrl, buttonText, buttonSelector = "#customButton" }) => {
     const el = details.querySelector(buttonSelector);
     const stringFallback = isHttpUrl(fallbackUrl) ? fallbackUrl : "";
-    const href = getSafeHref(() => linkElement, "buttonLink", stringFallback) ?? stringFallback;
+    const href = getSafeHref(() => linkElement, "buttonLink", stringFallback, linkAttr) ?? stringFallback;
 
     if (el) {
       if (el.href !== href) el.href = href;
@@ -450,6 +452,7 @@ async function updatePreview(shadow, editMode) {
   setLink();
   setButtons({
     linkElement: elements.buttonLink,
+    linkAttr: parsedElements.buttonLink.parsed?.attr,
     fallbackUrl: selectors.buttonLink,
     buttonText: truncate(texts.buttonText, 32),
     buttonSelector: "#customButton",
@@ -457,6 +460,7 @@ async function updatePreview(shadow, editMode) {
 
   setButtons({
     linkElement: elements.buttonLink2,
+    linkAttr: parsedElements.buttonLink2.parsed?.attr,
     fallbackUrl: selectors.buttonLink2,
     buttonText: truncate(texts.buttonText2, 32),
     buttonSelector: "#customButton2",

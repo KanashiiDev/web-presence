@@ -132,8 +132,10 @@ function getSelectorPenalty(selector, parts, testAttrFlag) {
 function isFieldResolvable(field, selector) {
   if (field === "image") return Boolean(getImage(selector));
   if (field === "link" || field === "buttonLink" || field === "buttonLink2") {
-    const el = querySelectorDeep(selector);
-    return Boolean(el?.href || el?.getAttribute("href"));
+    const parsed = parseIgnoreSelector(selector);
+    const elem = querySelectorDeep(parsed.cleanSelector);
+    const el = elem ? resolveTarget(elem, parsed) : null;
+    return Boolean(el?.getAttribute?.(parsed.attr || "href"));
   }
   return true;
 }

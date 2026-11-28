@@ -39,6 +39,26 @@ function isValidRegexPattern(pattern) {
   }
 }
 
+// Flags look like attribute selectors, so they must be removed before the CSS syntax check.
+function validateSelectorFlags(selector) {
+  if (!selector) return true;
+  const parsed = parseIgnoreSelector(selector);
+  for (const key of ["ignoreSelector", "onlySelector", "closestSelector"]) {
+    const value = parsed[key];
+    if (value && !isValidSelectorSyntax(value)) return false;
+  }
+  if (parsed.stripPattern?.startsWith("/")) {
+    const match = parsed.stripPattern.match(/^\/(.+)\/([gimsuy]*)$/);
+    if (!match) return false;
+    try {
+      new RegExp(match[1], match[2]);
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Validates a selector-based parser config before it is persisted.
  *
@@ -58,7 +78,8 @@ function validateSelectorConfig(selectors, { urlPatterns = [], hasDomain = true,
     const value = typeof selectors?.[field] === "string" ? selectors[field].trim() : selectors?.[field];
     if (!value) continue;
     const isUrlField = SELECTOR_URL_FIELDS.includes(field);
-    const ok = isUrlField ? isValidSelectorSyntax(value) || isValidAbsoluteUrl(value) : isValidSelectorSyntax(value);
+    const cssSelector = parseIgnoreSelector(value).cleanSelector;
+    const ok = validateSelectorFlags(value) && (isUrlField ? isValidSelectorSyntax(cssSelector) || isValidAbsoluteUrl(value) : isValidSelectorSyntax(cssSelector));
     if (!ok) invalidFields.push(labelOf(field));
   }
 

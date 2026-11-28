@@ -1,21 +1,68 @@
 const parseIgnoreSelector = (selector) => {
-  const ignoreMatches = [...selector.matchAll(/\[ignore=['"]([^'"]+)['"]\]/g)];
-  const onlyMatch = selector.match(/\[only=['"]([^'"]+)['"]\]/);
-  const stripMatch = selector.match(/\[strip=['"]([^'"]+)['"]\]/);
-  const parentMatch = selector.match(/\[parent(?:=['"](\d+)['"])?\]/);
+  const flags = { ignore: [], only: null, strip: null, parent: null, closest: null, attr: null };
+  let cleanSelector = "";
+  let quote = null;
 
-  let cleanSelector = selector;
-  ignoreMatches.forEach((m) => (cleanSelector = cleanSelector.replace(m[0], "")));
-  if (onlyMatch) cleanSelector = cleanSelector.replace(onlyMatch[0], "");
-  if (stripMatch) cleanSelector = cleanSelector.replace(stripMatch[0], "");
-  if (parentMatch) cleanSelector = cleanSelector.replace(parentMatch[0], "");
+  const tokenEnd = (text, start) => {
+    let innerQuote = null;
+    for (let i = start + 1; i < text.length; i++) {
+      const ch = text[i];
+      if (innerQuote) {
+        if (ch === innerQuote && text[i - 1] !== "\\") innerQuote = null;
+      } else if (ch === "'" || ch === '"') {
+        innerQuote = ch;
+      } else if (ch === "]") {
+        return i;
+      }
+    }
+    return -1;
+  };
+
+  for (let i = 0; i < selector.length;) {
+    const ch = selector[i];
+    if (quote) {
+      cleanSelector += ch;
+      if (ch === quote && selector[i - 1] !== "\\") quote = null;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cleanSelector += ch;
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      const end = tokenEnd(selector, i);
+      if (end !== -1) {
+        const token = selector.slice(i, end + 1);
+        const named = token.match(/^\[(ignore|only|strip|closest|attr)=['"]([^'"]*)['"]\]$/);
+        const parent = token.match(/^\[parent(?:=(?:['"]?(\d+)['"]?))?\]$/);
+        if (named) {
+          if (named[1] === "ignore") flags.ignore.push(named[2]);
+          else if (flags[named[1]] === null) flags[named[1]] = named[2];
+          i = end + 1;
+          continue;
+        }
+        if (parent) {
+          if (flags.parent === null) flags.parent = parseInt(parent[1] ?? "1", 10);
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    cleanSelector += ch;
+    i++;
+  }
 
   return {
     cleanSelector: cleanSelector.trim(),
-    ignoreSelector: ignoreMatches.length ? ignoreMatches.map((m) => m[1]).join(",") : null,
-    onlySelector: onlyMatch?.[1] ?? null,
-    stripPattern: stripMatch?.[1] ?? null,
-    parentLevel: parentMatch ? parseInt(parentMatch[1] ?? "1", 10) : 0,
+    ignoreSelector: flags.ignore.length ? flags.ignore.join(",") : null,
+    onlySelector: flags.only,
+    stripPattern: flags.strip,
+    parentLevel: flags.parent ?? 0,
+    closestSelector: flags.closest,
+    attr: flags.attr,
   };
 };
 
@@ -27,11 +74,15 @@ function cloneWithoutIgnored(elem, ignoreSelector) {
   return clone;
 }
 
-// Climbs [parent] levels, then narrows with [only]. Returns null when the parent chain runs out.
-function resolveTarget(elem, { onlySelector, parentLevel }) {
+// Climbs [parent] levels, then applies [closest] and [only]. Returns null when the parent chain runs out.
+function resolveTarget(elem, { onlySelector, parentLevel, closestSelector }) {
   let el = elem;
   if (parentLevel) {
     for (let i = 0; i < parentLevel; i++) el = el?.parentElement;
+    if (!el) return null;
+  }
+  if (closestSelector) {
+    el = el.closest?.(closestSelector) ?? null;
     if (!el) return null;
   }
   if (onlySelector) {
@@ -41,14 +92,15 @@ function resolveTarget(elem, { onlySelector, parentLevel }) {
   return el;
 }
 
-// Reads text / attribute from one element and applies [ignore], [strip] and transform.
+// Reads text / attribute from one element and applies flags plus transform.
 function extractText(elem, parsed, { attr = null, transform = null } = {}) {
   const el = resolveTarget(elem, parsed);
   if (!el) return "";
 
-  const target = parsed.ignoreSelector && !attr ? cloneWithoutIgnored(el, parsed.ignoreSelector) : el;
+  const targetAttr = parsed.attr ?? attr;
+  const target = parsed.ignoreSelector && !targetAttr ? cloneWithoutIgnored(el, parsed.ignoreSelector) : el;
 
-  let val = attr ? el.getAttribute(attr) : target.textContent;
+  let val = targetAttr ? el.getAttribute(targetAttr) : target.textContent;
   if (!val) return "";
 
   val = applyStrip(val.trim(), parsed.stripPattern);
@@ -68,7 +120,7 @@ function extractText(elem, parsed, { attr = null, transform = null } = {}) {
 
 /**
  * Selects the element, takes the desired Attribute (or TextContent), then applies optional operations.
- * @param {string} selector - CSS selector (supports [ignore], [only], [strip], [parent] extensions)
+ * @param {string} selector - CSS selector (supports [ignore], [only], [strip], [parent], [closest], [attr] extensions)
  * @param {object} options - Optional Parameters
  *    - attr: String, Element Attribute Name (eg "href", "title", "src")
  *    - transform: Function, function that will be processed on the string received
@@ -142,8 +194,13 @@ function isValidSelectorUrl(input) {
   }
 }
 
-// Finds the image URL of one element: <img> itself, then background-image, then the first child <img>.
-function imageFromElement(elem, ignoreSelector = null) {
+// Finds the image URL of one element: [attr] first when given, then <img> itself, background-image, and the first child <img>.
+function imageFromElement(elem, ignoreSelector = null, attr = null) {
+  if (attr) {
+    const value = elem.getAttribute?.(attr);
+    if (value) return value;
+  }
+
   // Priority: element directly <img>
   if (elem.tagName.toLowerCase() === "img" && elem.src) return elem.src;
 
@@ -185,7 +242,7 @@ function getImage(selector, root = document) {
   const target = resolveTarget(elem, parsed);
   if (!target) return null;
 
-  return imageFromElement(target, parsed.ignoreSelector);
+  return imageFromElement(target, parsed.ignoreSelector, parsed.attr);
 }
 
 /**
@@ -210,7 +267,7 @@ function getImageAll(selector, root = document) {
   return elems
     .map((el) => resolveTarget(el, parsed))
     .filter(Boolean)
-    .map((el) => imageFromElement(el, parsed.ignoreSelector))
+    .map((el) => imageFromElement(el, parsed.ignoreSelector, parsed.attr))
     .filter(Boolean);
 }
 
