@@ -15,6 +15,7 @@ const LASTFM_SCROBBLE_MODE = "listen";
 const LASTFM_NOT_FOUND_CODE = 6;
 // Token not yet approved by the user; auth dialog keeps polling.
 const LASTFM_NOT_AUTHORIZED_CODE = 14;
+const LASTFM_QUIET_METHODS = new Set(["track.getcorrection"]);
 
 class LastfmError extends Error {
   constructor(message, { code, status, body } = {}) {
@@ -230,14 +231,16 @@ async function lastfmRequest(url, method) {
     try {
       const data = await lastfmFetchJson(url);
       if (data?.error) {
-        logError("[lastfm]: API error: method=%s, code=%s, message=%s", method, data.error, data.message);
+        if (!LASTFM_QUIET_METHODS.has(method.toLowerCase())) {
+          logError(`[lastfm]: API error: method=${method}, code=${data.error}, message=${data.message}`);
+        }
         throw new LastfmError(`last.fm ${method} failed: ${data.message || data.error}`, {
           code: Number(data.error),
         });
       }
       return data;
     } catch (err) {
-      if (attempt >= LASTFM_MAX_RETRIES || !lastfmIsRetryable(err)) throw err;
+      if (attempt >= LASTFM_MAX_RETRIES || LASTFM_QUIET_METHODS.has(method.toLowerCase()) || !lastfmIsRetryable(err)) throw err;
       await lastfmSleep(600 * 2 ** attempt);
     }
   }
@@ -325,22 +328,19 @@ async function lastfmGetSession(apiKey, apiSecret, token) {
 
 // Correct a track/artist name to its canonical form; returns { artist, track } or originals.
 async function lastfmGetCorrection(apiKey, artist, track) {
-  let data;
   try {
-    data = await lastfmCallMethod("track.getcorrection", apiKey, { artist, track, autocorrect: 1 });
-  } catch (err) {
-    if (err?.code === LASTFM_NOT_FOUND_CODE) return { artist, track };
-    throw err;
+    const data = await lastfmCallMethod("track.getcorrection", apiKey, { artist, track, autocorrect: 1 });
+    const corr = data?.corrections?.correction;
+    if (!corr || !Array.isArray(corr)) return { artist, track };
+    const correctedTrack = corr[0]?.track;
+    if (!correctedTrack) return { artist, track };
+    return {
+      artist: lastfmCleanName(correctedTrack.artist?.name) || artist,
+      track: lastfmCleanName(correctedTrack.name) || track,
+    };
+  } catch {
+    return { artist, track };
   }
-  const corr = data?.corrections?.correction;
-  if (!corr || !Array.isArray(corr)) return { artist, track };
-  const entry = corr[0];
-  const correctedTrack = entry?.track;
-  if (!correctedTrack) return { artist, track };
-  return {
-    artist: lastfmCleanName(correctedTrack.artist?.name) || artist,
-    track: lastfmCleanName(correctedTrack.name) || track,
-  };
 }
 
 // Scrobble a track via the API (signs with session key + apiSecret).
