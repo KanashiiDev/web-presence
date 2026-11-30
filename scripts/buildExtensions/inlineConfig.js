@@ -45,6 +45,8 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
     "handlePendingTabReload",
     "restartExtension",
     "splitAndTrim",
+    "NEW_DOT_INSTALL_VERSION_KEY",
+    "newDotRecordInstall",
   ]);
 
   // Main Utils

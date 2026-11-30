@@ -1032,6 +1032,7 @@ const USER_SCRIPT_NONCE_VALIDATED_TYPES = new Set([
   "USER_SCRIPT_IFRAME_DATA_REQUEST",
   "USER_SCRIPT_LOG",
   "USER_SCRIPT_HISTORY_BLOCK",
+  "USER_SCRIPT_PAUSED_REQUEST",
   "QUERY_PARSER_READY",
 ]);
 let userScriptNonceMap = null;
@@ -1056,6 +1057,9 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (Object.hasOwn(changes, USER_SCRIPT_NONCES_KEY)) {
     userScriptNonceMap = changes[USER_SCRIPT_NONCES_KEY].newValue ?? null;
     userScriptNonceMapReady = Promise.resolve(userScriptNonceMap);
+  }
+  if (Object.hasOwn(changes, "rpcPaused")) {
+    window.postMessage({ type: "USER_SCRIPT_RPC_PAUSED", paused: changes.rpcPaused.newValue === true }, "*");
   }
 });
 
@@ -1199,6 +1203,13 @@ window.addEventListener("message", async (event) => {
     }
   } else if (msg?.type === "USER_SCRIPT_LOG") {
     handleUserScriptLogMessage(msg);
+    return;
+  } else if (msg?.type === "USER_SCRIPT_PAUSED_REQUEST") {
+    const reply = (paused) => window.postMessage({ type: "USER_SCRIPT_PAUSED_RESPONSE", requestId: msg.requestId, paused }, "*");
+    browser.storage.local
+      .get("rpcPaused")
+      .then((res) => reply(res.rpcPaused === true))
+      .catch(() => reply(false));
     return;
   } else if (msg?.type === "USER_SCRIPT_IFRAME_DATA_REQUEST") {
     const { requestId, id, iframeSelectors } = msg;

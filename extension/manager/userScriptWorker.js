@@ -267,6 +267,11 @@ class UserScriptManager {
       const __userScriptUsedSettings = [];
       let __clearCalled = false;
       let __dryRun = false;
+      // Polling stops while Discord updates are paused.
+      let __rpcPaused = false;
+      let __pauseVersion = 0;
+      let __pollTimer = null;
+      let __loopRunning = false;
       // Persistent state shared between initCode (hooks) and the polling code.
       const shared = Object.create(null);
       const __onceKeys = Object.create(null);
@@ -324,6 +329,59 @@ class UserScriptManager {
           domain: ${domainLiteral},
         }, "*");
       }
+
+      // ---------- RPC pause bridge ----------
+      function __scheduleLoop(delay) {
+        if (__pollTimer) clearTimeout(__pollTimer);
+        __pollTimer = setTimeout(() => {
+          __pollTimer = null;
+          loop();
+        }, delay);
+      }
+
+      function __applyPauseState(paused) {
+        if (__rpcPaused === paused) return;
+        __rpcPaused = paused;
+        if (paused) {
+          if (__pollTimer) {
+            clearTimeout(__pollTimer);
+            __pollTimer = null;
+          }
+          __userScriptLogOnce("info", "rpc.paused", "RPC paused, polling stopped", 30000);
+        } else {
+          __scheduleLoop(0);
+        }
+      }
+
+      function __handlePauseMessage(event) {
+        if (event.source !== window) return;
+        const msg = event.data;
+        if (!msg || msg.type !== "USER_SCRIPT_RPC_PAUSED" || typeof msg.paused !== "boolean") return;
+        __pauseVersion += 1;
+        __applyPauseState(msg.paused);
+      }
+
+      function __requestPauseState() {
+        const versionAtRequest = __pauseVersion;
+        return __requestResponse(
+          {
+            type: "USER_SCRIPT_PAUSED_REQUEST",
+            requestId: "pause_" + Date.now() + "_" + Math.random(),
+            nonce: __nonce,
+            id: ${idLiteral},
+          },
+          "USER_SCRIPT_PAUSED_RESPONSE",
+          5000,
+          (resolve) => resolve(null)
+        )
+          .then((msg) => {
+            if (__pauseVersion !== versionAtRequest) return;
+            if (msg && typeof msg.paused === "boolean") __applyPauseState(msg.paused);
+          })
+          .catch(() => {});
+      }
+
+      window.addEventListener("message", __handlePauseMessage);
 
       // ---------- Parser readiness ----------
       function waitForParserReady() {
@@ -851,6 +909,19 @@ class UserScriptManager {
         }
       }
 
+      async function loop() {
+        if (__rpcPaused || __loopRunning) return;
+        __loopRunning = true;
+        try {
+          await updateTrackData();
+        } catch (err) {
+          __userScriptLogOnce("error", "loop.error", err && err.message ? String(err.message).slice(0, 300) : "loop error", 5000, { error: err });
+        } finally {
+          __loopRunning = false;
+          if (!__rpcPaused) __scheduleLoop(__INTERVAL_DELAY);
+        }
+      }
+
       // ---------- Startup ----------
       async function startScriptExecution() {
         __userScriptLog("info", "script.start", { intervalMs: __INTERVAL_DELAY, runAt: ${q(runAt)}, readyState: document.readyState });
@@ -871,21 +942,17 @@ class UserScriptManager {
         }
 
         await waitForParserReady();
-
-        async function loop() {
-          try {
-            await updateTrackData();
-          } catch (err) {
-            __userScriptLogOnce("error", "loop.error", err && err.message ? String(err.message).slice(0, 300) : "loop error", 5000, { error: err });
-          } finally {
-            setTimeout(loop, __INTERVAL_DELAY);
-          }
-        }
-        loop();
+        __requestPauseState();
+        if (!__rpcPaused) __scheduleLoop(0);
       }
 
       startScriptExecution();
       window.addEventListener("pagehide", () => {
+        if (__pollTimer) {
+          clearTimeout(__pollTimer);
+          __pollTimer = null;
+        }
+        window.removeEventListener("message", __handlePauseMessage);
         __userScriptLog("info", "script.stop", {});
       }, { once: true });
     })();

@@ -10,5 +10,11 @@
   },
   "contextMenuRestartExtension": {
     "message": "Uzantıyı yeniden başlat"
+  },
+  "contextMenuPauseRPC": {
+    "message": "Web Presence'i kapat"
+  },
+  "contextMenuClearActivity": {
+    "message": "Mevcut aktiviteyi temizle"
   }
 }

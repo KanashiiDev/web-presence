@@ -1012,7 +1012,7 @@ html.setup-dialog-open #mainFooterButtons {
   justify-content: center;
   gap: 10px;
   margin-top: 10px;
-  width: calc(100% - 5px);
+  width: 100%;
   text-align: end;
   position: relative;
 }

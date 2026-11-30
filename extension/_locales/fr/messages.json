@@ -10,5 +10,11 @@
   },
   "contextMenuRestartExtension": {
     "message": "Redémarrer l'extension"
+  },
+  "contextMenuPauseRPC": {
+    "message": "Désactiver Web Presence"
+  },
+  "contextMenuClearActivity": {
+    "message": "Effacer l'activité actuelle"
   }
 }

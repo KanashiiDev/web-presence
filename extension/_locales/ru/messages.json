@@ -10,5 +10,11 @@
   },
   "contextMenuRestartExtension": {
     "message": "Перезапустить расширение"
+  },
+  "contextMenuPauseRPC": {
+    "message": "Отключить Web Presence"
+  },
+  "contextMenuClearActivity": {
+    "message": "Очистить текущую активность"
   }
 }

@@ -83,13 +83,20 @@ async function mainLoop() {
   if (state.isUpdating) return;
   state.isUpdating = true;
 
-  let hostMatch;
+  let hostMatch, loopReason;
   try {
     hostMatch = await waitForHostname();
+    const pauseRPC = await browser.storage.local.get("rpcPaused").catch(() => ({}));
+    if (pauseRPC.rpcPaused === true) {
+      if (rpcState.lastActivity?.lastUpdated) await handleNoActivity();
+      if (keepAliveManager.initialized) keepAliveManager.destroy();
+      loopReason = "KILL_SWITCH";
+      return;
+    }
     if (!hostMatch) {
       if (rpcState.lastActivity?.lastUpdated) await handleNoActivity();
       if (keepAliveManager.initialized) keepAliveManager.destroy();
-      scheduleNextUpdate(CONSTANTS.ACTIVE_INTERVAL, "HOST_NOT_MATCH");
+      loopReason = "HOST_NOT_MATCH";
       return;
     }
     if (!keepAliveManager.initialized) keepAliveManager.init();
@@ -392,7 +399,7 @@ async function mainLoop() {
     logError("[main]: Stack trace:", e.stack);
   } finally {
     state.isUpdating = false;
-    scheduleNextUpdate(CONSTANTS.ACTIVE_INTERVAL, "MAIN_LOOP");
+    scheduleNextUpdate(CONSTANTS.ACTIVE_INTERVAL, loopReason || "MAIN_LOOP");
   }
 }
 

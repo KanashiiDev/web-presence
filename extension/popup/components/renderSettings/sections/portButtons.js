@@ -316,6 +316,6 @@ async function buildPortButtons(container) {
     await factoryReset(activeTab);
   };
 
-  buttonsWrapper.append(btnPriority, btnLastFm, btnParserManager, btnTranslationEditor, btnBackup, wikiWrap, debugWrap, btnFactory);
+  buttonsWrapper.append(btnPriority, btnLastFm, btnParserManager, btnBackup, wikiWrap, debugWrap, btnTranslationEditor, btnFactory);
   container.append(buttonsWrapper);
 }

@@ -49,7 +49,11 @@ const sectionManager = {
 
     // Settings toggle
     this.listeners.settingsToggle = withLock(settingsToggleBtn, async () => {
-      await this.switchTo("settings");
+      if (this.currentSection === "settings") {
+        await this.switchTo("main");
+      } else {
+        await this.switchTo("settings");
+      }
     });
 
     historyToggleBtn.addEventListener("click", this.listeners.historyToggle);
@@ -78,9 +82,8 @@ const sectionManager = {
   },
 
   updateHeader(sectionName) {
-    const mainHeader = document.querySelector("#mainHeader");
+    const titleEl = document.querySelector('#mainHeader > span[data-role="title"]');
     const historyToggleBtn = document.getElementById("historyToggle");
-    const historyStatsToggleBtn = document.getElementById("historyStatsToggle");
 
     const titles = {
       main: "Web Presence",
@@ -89,9 +92,7 @@ const sectionManager = {
       settings: i18n.t("common.settings"),
     };
 
-    mainHeader.textContent = titles[sectionName];
-    mainHeader.appendChild(historyToggleBtn);
-    mainHeader.prepend(historyStatsToggleBtn);
+    if (titleEl) titleEl.textContent = titles[sectionName];
 
     // Update icon
     historyToggleBtn.innerHTML = "";
@@ -179,6 +180,49 @@ const sectionManager = {
 // Light periodic refresh for the connection banner and library badge dot only.
 let _popupRefreshBusy = false;
 let _bannerDismissed = false;
+let _pauseRPCBannerDismissed = false;
+let _pauseRPCToggle = null;
+
+function syncPauseRPCToggle(enabled) {
+  if (!_pauseRPCToggle) return;
+  _pauseRPCToggle.classList.toggle("active", !enabled);
+  const label = i18n.t(enabled ? "popup.pauseRPCActive" : "popup.pauseRPCDisable");
+  _pauseRPCToggle.title = label;
+  _pauseRPCToggle.setAttribute("aria-label", label);
+}
+
+function setupPauseRPCToggle() {
+  const title = document.querySelector('#mainHeader > span[data-role="title"]');
+  if (!title || _pauseRPCToggle) return;
+
+  const btn = document.getElementById("PauseRPCToggle");
+  btn.className = "icon-btn popup-pause-rpc-toggle";
+  btn.appendChild(createSVG(svg_paths.powerIconPaths));
+
+  btn.addEventListener("click", async () => {
+    const { rpcPaused = false } = await browser.storage.local.get("rpcPaused").catch(() => ({}));
+    if (!rpcPaused) {
+      const confirmed = await showConfirm("", {
+        type: "warn",
+        heading: i18n.t("settings.rpcCommunication.disableHeading"),
+        body: i18n.t("settings.rpcCommunication.disableBody"),
+        labelOk: i18n.t("common.confirm"),
+        labelCancel: i18n.t("common.cancel"),
+      });
+      if (!confirmed) return;
+    }
+    try {
+      await browser.storage.local.set({ rpcPaused: !rpcPaused });
+      syncPauseRPCToggle(!rpcPaused);
+    } catch (err) {
+      logError("[popup]: Failed to toggle RPC rpc pause:", err);
+      await showAlert(i18n.t("common.error"), err?.message ?? "", "danger").catch(() => {});
+    }
+  });
+
+  _pauseRPCToggle = btn;
+  syncPauseRPCToggle(false);
+}
 
 async function refreshPopupState(connectionMode) {
   if (_popupRefreshBusy) return;
@@ -235,6 +279,41 @@ async function refreshPopupState(connectionMode) {
       }
     } catch (refreshError) {
       logWarn("[popup]: Bridge status refresh failed:", refreshError);
+    }
+
+    // rpc pause reminder banner
+    try {
+      const { rpcPaused = false } = await browser.storage.local.get("rpcPaused");
+      syncPauseRPCToggle(rpcPaused === true);
+      if (!rpcPaused) _pauseRPCBannerDismissed = false;
+      const wantKillBanner = rpcPaused === true && !_pauseRPCBannerDismissed;
+      const killBanner = document.querySelector(".popup-pause-rpc-banner");
+
+      if (!wantKillBanner && killBanner) {
+        killBanner.remove();
+      } else if (wantKillBanner && !killBanner) {
+        const newBanner = document.createElement("div");
+        newBanner.className = "popup-pause-rpc-banner";
+
+        const text = document.createElement("span");
+        text.className = "popup-connection-banner-text";
+        text.textContent = i18n.t("popup.pauseRPCAlert");
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "popup-connection-banner-close popup-pause-rpc-banner-close";
+        closeBtn.appendChild(createSVG(svg_paths.crossIconPaths));
+        closeBtn.setAttribute("aria-label", i18n.t("common.close"));
+        closeBtn.addEventListener("click", () => {
+          _pauseRPCBannerDismissed = true;
+          newBanner.remove();
+        });
+
+        newBanner.append(text, closeBtn);
+        document.body.prepend(newBanner);
+      }
+    } catch (bannerError) {
+      logWarn("[popup]: rpc pause banner refresh failed:", bannerError);
     }
 
     // Custom status banner
@@ -520,6 +599,9 @@ domLoadedListener = async () => {
 
     // Motion Preference Check
     await initMotionPreference();
+
+    // rpc pause toggle
+    setupPauseRPCToggle();
 
     // Bridge connection status banner (rechecked by the periodic refresh)
     await refreshPopupState(currentConnectionMode);

@@ -32,6 +32,9 @@ const state = {
   customStatusIdentityLocked: false,
   customStatusCaptureTimer: null,
   lastFm: { enabled: false, apiKey: "", apiSecret: "", sessionKey: "", sources: [] },
+  rpcPaused: false,
+  historyRecordingEnabled: true,
+  lastRpcClientId: null,
 };
 
 const getEnabledParsers = () => state.parserList.filter((p) => p.isEnabled);
@@ -39,6 +42,7 @@ const historyData = () => loadHistory();
 
 const historyMutex = createMutex();
 async function scheduleHistoryAdd(tabId, activityData) {
+  if (state.historyRecordingEnabled === false) return;
   // No history entries while the custom status owns the activity
   if (state.customStatusEnabled) return;
   if (!tabId || !Number.isInteger(tabId)) return;
@@ -519,6 +523,8 @@ const loadCustomStatusState = async () => {
 
 // Sends (or re-asserts) the custom status activity so it takes over Discord RPC while enabled.
 const sendCustomStatusUpdate = async () => {
+  if (state.rpcPaused) return false;
+
   try {
     if (!state.customStatusEnabled || !state.customStatusProfile?.data) return false;
     // Default mode: wait until the client identity is adopted/locked (scheduleCustomStatusSend
@@ -595,6 +601,7 @@ const sendCustomStatusUpdate = async () => {
       clientId: state.customStatusClientId || "customStatus",
       timestamp: now,
     };
+    state.lastRpcClientId = payload.clientId;
 
     if (state.webOnlyMode) {
       const rawActivity = buildActivityLocally(payload);
@@ -666,6 +673,46 @@ const clearCustomStatus = async () => {
   }
 };
 
+const clearAllRpcActivity = async () => {
+  if (state.customStatusEnabled) {
+    await clearCustomStatus();
+    return;
+  }
+  if (state.webOnlyMode) {
+    await sendToWebOnlyBridge({ activity: null });
+    return;
+  }
+
+  const clientId = state.lastRpcClientId;
+  if (!clientId) {
+    logInfo("[background:clearAllRpcActivity]: No RPC client to clear");
+    return;
+  }
+
+  try {
+    const response = await fetchWithTimeout(
+      `http://localhost:${state.serverPort}/clear-rpc`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId }),
+      },
+      CONFIG.requestTimeout,
+    );
+    const body = await response.json().catch(() => ({}));
+    if (typeof response.ok === "boolean" && !response.ok) {
+      throw new Error(`HTTP ${response.status}: ${body?.error || "unknown"}`);
+    }
+    if (body?.ignored === true) {
+      logInfo("[background:clearAllRpcActivity]: Server ignored clear - another client owns the activity", { clientId });
+      return;
+    }
+    logInfo("[background:clearAllRpcActivity]: Activity cleared", { clientId });
+  } catch (err) {
+    logError("[background:clearAllRpcActivity]: Failed to clear activity:", err);
+  }
+};
+
 // The activity provider marks the presence stale unless it is refreshed at least every ~10s.
 // A self-managed interval keeps the re-assert cadence independent of content-script heartbeats.
 const CUSTOM_STATUS_SEND_INTERVAL_MS = 10000;
@@ -728,6 +775,10 @@ const scheduleCustomStatusSend = () => {
 
 // RPC Update
 const updateRpc = async (data, tabId) => {
+  if (state.rpcPaused) {
+    logInfo(`[background:updateRpc]: RPC rpc pause enabled, update suppressed`, { tabId });
+    return;
+  }
   // While the custom status is enabled it owns Discord RPC entirely - other activities are suppressed
   if (state.customStatusEnabled) {
     adoptPendingClientId(tabId);
@@ -793,6 +844,7 @@ const updateRpc = async (data, tabId) => {
       clientId: `tab_${tabId}`,
       timestamp: Date.now(),
     };
+    state.lastRpcClientId = payload.clientId;
 
     if (state.webOnlyMode) {
       const rawActivity = buildActivityLocally(payload);
@@ -837,6 +889,7 @@ const adoptPendingClientId = (tabId) => {
 
 // Schedule RPC Update - It is used on the backgroundListeners.js SetupListeners side.
 const scheduleRpcUpdate = (data, tabId) => {
+  if (state.rpcPaused) return;
   if (state.customStatusEnabled) {
     adoptPendingClientId(tabId);
     logInfo(`[background:scheduleRpcUpdate]: Custom status enabled, tab update suppressed`, { tabId });
@@ -1331,11 +1384,14 @@ setupIframeListeners();
 const init = async () => {
   logInfo("[background:init]: Extension initializing");
 
-  const storageData = await browser.storage.local.get(["serverPort", "webOnlyMode", "discordWebPort", "activityPriority"]);
+  const storageData = await browser.storage.local.get(["serverPort", "webOnlyMode", "discordWebPort", "activityPriority", "rpcPaused", "historyRecordingEnabled"]);
   if (storageData.serverPort !== undefined) state.serverPort = storageData.serverPort;
   if (storageData.webOnlyMode !== undefined) state.webOnlyMode = storageData.webOnlyMode;
   if (storageData.discordWebPort !== undefined) state.discordWebPort = storageData.discordWebPort;
   if (Array.isArray(storageData.activityPriority)) state.activityPriority = storageData.activityPriority;
+  if (storageData.rpcPaused === true) state.rpcPaused = true;
+  syncPauseBadge(state.rpcPaused);
+  if (storageData.historyRecordingEnabled === false) state.historyRecordingEnabled = false;
 
   // Restore the custom status state and re-assert its activity if enabled
   await loadCustomStatusState();

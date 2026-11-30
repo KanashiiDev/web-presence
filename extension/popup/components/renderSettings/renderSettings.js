@@ -9,6 +9,7 @@ async function renderSettings() {
 
   await initLanguageSelect(container);
   await buildThemeMotion(container);
+  await buildSwitches(container);
   await buildBackground(container);
   await buildColors(container);
   await buildPortButtons(container);

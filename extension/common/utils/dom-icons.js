@@ -242,7 +242,7 @@ const svg_paths = {
      0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83 l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4 h-.09a1.65 1.65 0 0 0-1.51 1z`,
   ],
   trashIconPaths: ["M3 6h18", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M19 6l-1.5 14h-11L5 6", "M10 11v6", "M14 11v6"],
-  historyIconPaths: ["M3 3v5h5", "M3.05 13a9 9 0 1 0 2.13-9.36L3 8", "M12 7v5l3 3"],
+  historyIconPaths: ["M2 4v6h6", "M2.06 15.11a10 10 0 1 0 2.36-10.4L2 10", "M12 8.5v5.5l3.5 3.5"],
   historyStatsIconPaths: [
     "M9 5c0-1.1.9-2 2-2h2c1.1 0 2 .9 2 2v14c0 1.1-.9 2-2 2h-2c-1.1 0-2-.9-2-2V5z",
     "M3 11c0-1.1.9-2 2-2h2c1.1 0 2 .9 2 2v8c0 1.1-.9 2-2 2H5c-1.1 0-2-.9-2-2v-8z",
@@ -255,6 +255,7 @@ const svg_paths = {
   exclamationIconPaths: ["M12 7V13 M12 17V17.5"],
   minusIconPaths: ["M6 12L18 12"],
   plusIconPaths: ["M12 6L12 18 M6 12L18 12"],
+  powerIconPaths: ["M12.5 2.5a.5.5 0 1 0-1 0v5a.5.5 0 1 0 1 0v-5ZM7.05 5.47a.5.5 0 0 0-.63-.77 9.5 9.5 0 1 0 11.16 0 .5.5 0 0 0-.63.77 8.5 8.5 0 1 1-9.9 0Z"],
   filterIconPaths: ["M3 4h18", "M6 12h12", "M10 20h4"],
   pauseIconPaths: ["M6 5h4v14H6z", "M14 5h4v14h-4z"],
   startIconPaths: ["M8 5v14l10-7z"],

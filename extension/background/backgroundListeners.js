@@ -1257,6 +1257,19 @@ const handleIsHostnameMatch = async (sender) => {
   return { ok: true, match: allowed.match };
 };
 
+const syncPauseBadge = async (paused) => {
+  try {
+    if (paused) {
+      await browser.action.setBadgeBackgroundColor({ color: "#782020" });
+      await browser.action.setBadgeText({ text: "II" });
+    } else {
+      await browser.action.setBadgeText({ text: "" });
+    }
+  } catch (err) {
+    logError("[background:badge]: Failed to sync RPC pause badge:", err);
+  }
+};
+
 // Main Setup Function
 const setupListeners = () => {
   const alarmsApi = (typeof chrome !== "undefined" && chrome.alarms) || browser?.alarms;
@@ -2118,6 +2131,19 @@ const setupListeners = () => {
     }
 
     for (const [key, change] of Object.entries(changes)) {
+      if (key === "rpcPaused") {
+        state.rpcPaused = change.newValue === true;
+        syncPauseRPCUi(state.rpcPaused).catch((err) => logError("[background:storage]: Failed to sync rpc pause menu:", err));
+        syncPauseBadge(state.rpcPaused);
+        if (state.rpcPaused) {
+          clearAllRpcActivity().catch((err) => logError("[background:storage]: Failed to clear activity on rpc pause:", err));
+        }
+      }
+
+      if (key === "historyRecordingEnabled") {
+        state.historyRecordingEnabled = change.newValue !== false;
+      }
+
       // Update the priority order and re-evaluate the active tab quickly so a priority site takes over
       if (key === "activityPriority") {
         state.activityPriority = Array.isArray(change.newValue) ? change.newValue.filter((id) => typeof id === "string") : [];
@@ -2388,6 +2414,14 @@ const setupListeners = () => {
   const manifestVersion = browser.runtime.getManifest().manifest_version;
   const contextType = manifestVersion === 3 ? "action" : "browser_action";
 
+  const syncPauseRPCUi = async (enabled) => {
+    try {
+      await browser.contextMenus.update("rpcPauseRPC", { checked: enabled });
+    } catch (err) {
+      logError("[background:syncPauseRPCUi]: Failed to update rpc pause menu:", err);
+    }
+  };
+
   const setupContextMenus = async () => {
     try {
       await browser.contextMenus.removeAll();
@@ -2423,6 +2457,20 @@ const setupListeners = () => {
         contexts: [contextType],
       });
 
+      await createMenu({
+        id: "clearActivity",
+        title: browser.i18n.getMessage("contextMenuClearActivity"),
+        contexts: [contextType],
+      });
+
+      await createMenu({
+        id: "rpcPauseRPC",
+        type: "checkbox",
+        checked: state.rpcPaused,
+        title: browser.i18n.getMessage("contextMenuPauseRPC"),
+        contexts: [contextType],
+      });
+
       logInfo("[background:setupContextMenus]: Context menus created successfully");
     } catch (err) {
       logError("[background:setupContextMenus]: Failed to create menus:", err);
@@ -2448,6 +2496,21 @@ const setupListeners = () => {
     // Restart Extension Action
     if (info.menuItemId === "reloadExtension") {
       await restartExtension();
+    }
+
+    if (info.menuItemId === "rpcPauseRPC") {
+      const enabled = info.checked === true;
+      try {
+        await browser.storage.local.set({ rpcPaused: enabled });
+      } catch (err) {
+        logError("[background:contextMenus]: Failed to save rpc pause state:", err);
+        await browser.contextMenus.update("rpcPauseRPC", { checked: !enabled }).catch(() => {});
+      }
+      return;
+    }
+
+    if (info.menuItemId === "clearActivity") {
+      await clearAllRpcActivity();
     }
   });
 };

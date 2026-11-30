@@ -10,5 +10,11 @@
   },
   "contextMenuRestartExtension": {
     "message": "Erweiterung neu starten"
+  },
+  "contextMenuPauseRPC": {
+    "message": "Web Presence deaktivieren"
+  },
+  "contextMenuClearActivity": {
+    "message": "Aktuelle Aktivität löschen"
   }
 }

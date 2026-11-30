@@ -63,6 +63,7 @@ html.fullPage body {
   height: 100vh;
   max-height: 100vh;
   max-width: 100vw;
+  min-width: 300px;
 }
 
 html.setup-dialog-open,
@@ -136,6 +137,7 @@ body[data-section="main"] #historyStatsToggle {
 
 body[data-section="main"] #mainFooterButtons {
   display: flex !important;
+  gap: 10px;
 }
 
 body[data-section="history"] .search-controls,
@@ -201,7 +203,6 @@ html.setup-dialog-open footer a:not(#githubLink),
 html.setup-dialog-open footer button:not(#githubLink),
 body[data-connection-mode="web-only"] #openDashboardBtn,
 body[data-section="settings"] .search-controls,
-body[data-section="settings"] #settingsToggle,
 body[data-section="settings"] #historyStatsToggle,
 body[data-section="settings"] #siteList,
 body[data-section="settings"] #searchBox,
@@ -223,6 +224,10 @@ body[data-section="settings"] #settingsPanel {
   opacity: 1;
 }
 
+body[data-section="settings"] #settingsToggle {
+  opacity: 0.5;
+}
+
 body[data-section="main"] #siteList,
 body[data-section="history"] #historyPanel,
 body[data-section="stats"] #historyStatsPanel,
@@ -231,20 +236,50 @@ body[data-section="settings"] #settingsPanel {
 }
 
 .header-container {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px 1fr 16px;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  padding: 6px 10px 10px;
   position: relative;
-  padding: 10px;
+  z-index: 2;
   transition:
     opacity var(--transition-reduced) ease,
     transform var(--transition-reduced) ease;
 }
 
+.header-container > #historyStatsToggle {
+  grid-column: 1;
+}
+
+.header-container > #mainHeader {
+  grid-column: 2;
+}
+
+.header-container > #historyToggle {
+  grid-column: 3;
+}
+
 #mainHeader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
   margin: 0;
   text-align: center;
-  flex: 1;
+  line-height: 1.4;
+  margin-bottom: 2px;
+}
+
+.popup-pause-rpc-toggle svg {
+  overflow: visible !important;
+}
+
+.popup-pause-rpc-toggle:not(.active) svg path {
+  filter: drop-shadow(-1px -1px 1px var(--alert-color)) drop-shadow(1px -1px 1px var(--alert-color)) drop-shadow(1px 1px 1px var(--alert-color))
+    drop-shadow(-1px 1px 1px var(--alert-color));
 }
 
 h1 {
@@ -336,7 +371,8 @@ body.fg-blur.parser-options-open #siteList .simplebar-offset {
   z-index: 99999;
 }
 
-.popup-connection-banner {
+.popup-connection-banner,
+.popup-pause-rpc-banner {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -347,11 +383,18 @@ body.fg-blur.parser-options-open #siteList .simplebar-offset {
   font-size: 12px;
 }
 
+.popup-pause-rpc-banner {
+  background: var(--alert-color);
+  border-color: var(--alert-color);
+  margin-bottom: 4px;
+}
+
 .popup-connection-banner-text {
   flex: 1;
 }
 
-.popup-connection-banner-close {
+.popup-connection-banner-close,
+.popup-pause-rpc-banner-close {
   flex: none;
   margin-left: auto;
   border: none;
@@ -364,7 +407,12 @@ body.fg-blur.parser-options-open #siteList .simplebar-offset {
   padding: 0 2px;
 }
 
-.popup-connection-banner-close:hover {
+.popup-pause-rpc-banner-close {
+  color: var(--text-color-btn);
+}
+
+.popup-connection-banner-close:hover,
+.popup-pause-rpc-banner-close:hover {
   color: var(--red-color);
 }
 
@@ -506,7 +554,7 @@ footer {
   gap: 10px;
   justify-content: center;
   box-sizing: border-box;
-  width: calc(100% - 10px);
+  width: 100%;
   transition: width var(--transition-reduced) ease;
   position: relative;
   z-index: 6;
@@ -564,7 +612,6 @@ footer {
 #openManager {
   flex: 1;
   padding: 8px;
-  margin-right: 10px;
   margin-left: 0;
   margin-top: 10px;
   font-size: var(--font-md);
@@ -924,13 +971,20 @@ span.status-display svg {
 }
 
 #parserTagFilterResetBtn,
-#historyToggle,
-#historyStatsToggle,
 .parser-filter {
   position: absolute;
   right: 10px;
   top: 50%;
   transform: translateY(-50%);
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity var(--transition-normal) ease;
+  height: 16px;
+  width: 16px;
+}
+
+#historyToggle,
+#historyStatsToggle {
   cursor: pointer;
   opacity: 0.7;
   transition: opacity var(--transition-normal) ease;
@@ -959,10 +1013,6 @@ footer button.icon-btn {
   height: 16px;
   width: 16px;
   cursor: pointer;
-}
-
-#historyStatsToggle {
-  left: 10px;
 }
 
 .date-range-picker {
