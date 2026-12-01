@@ -358,19 +358,6 @@ body.fg-blur.parser-options-open #siteList .simplebar-offset {
   border-radius: 15px;
 }
 
-.popup-loading-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background: var(--background-color);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 99999;
-}
-
 .popup-connection-banner,
 .popup-pause-rpc-banner {
   display: flex;

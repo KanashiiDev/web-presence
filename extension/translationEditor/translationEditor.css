@@ -591,11 +591,6 @@ body[data-te-view="home"] .te-view-tabs {
   display: flex;
   flex-direction: row;
   gap: 4px;
-  margin-bottom: 8px;
-}
-
-.te-conflict-group:last-child {
-  margin-bottom: 0;
 }
 
 .te-conflict-group-title {
@@ -618,13 +613,14 @@ body[data-te-view="home"] .te-view-tabs {
 }
 
 .te-conflict-details {
-  margin-top: 6px;
   max-height: 130px;
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overflow-wrap: anywhere;
   color: var(--text-color-secondary);
+  display: grid;
+  gap: 6px;
 }
 
 .conflict-banner.collapsed .te-conflict-details {

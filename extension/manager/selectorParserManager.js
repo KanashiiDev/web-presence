@@ -4,7 +4,8 @@ class UserParserUI {
     this.parsers = [];
     this.enabledState = {};
     this.searchQuery = "";
-    this.init();
+    const removeLoadingOverlay = showPageLoadingOverlay();
+    this.init().finally(removeLoadingOverlay);
   }
 
   async init() {

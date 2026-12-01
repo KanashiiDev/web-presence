@@ -79,6 +79,14 @@ function createSpinner(extraClass = "", tag = "div") {
   return Object.assign(document.createElement(tag), { className: `spinner${extraClass ? " " + extraClass : ""}` });
 }
 
+function showPageLoadingOverlay() {
+  const overlay = document.createElement("div");
+  overlay.className = "page-loading-overlay";
+  overlay.appendChild(createSpinner());
+  (document.body || document.documentElement).appendChild(overlay);
+  return () => overlay.remove();
+}
+
 // Create an icon button
 function createIconButton(svgPaths, options = {}) {
   const btn = document.createElement("button");

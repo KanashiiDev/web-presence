@@ -2490,11 +2490,14 @@ async function teInitializeEditor() {
   teStartPendingPolling();
 }
 
+const removeLoadingOverlay = showPageLoadingOverlay();
+
 window.addEventListener("load", async () => {
   teSetSidebarBusy(true);
   try {
     await teInitializeEditor();
   } finally {
     teSetSidebarBusy(false);
+    removeLoadingOverlay();
   }
 });

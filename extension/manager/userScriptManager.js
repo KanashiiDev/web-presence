@@ -269,7 +269,8 @@ class UserScriptUI {
     this.statusBarBuilt = false;
     this._dirtyBaseline = null;
     this._savePromise = null;
-    this.init();
+    const removeLoadingOverlay = showPageLoadingOverlay();
+    this.init().finally(removeLoadingOverlay);
   }
 
   async fetchScriptById(id) {

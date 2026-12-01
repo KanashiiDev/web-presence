@@ -68,6 +68,7 @@ const sectionManager = {
     if (this.currentSection === sectionName) return;
     if (this._transitioning) return;
     this._transitioning = true;
+    const removeLoadingOverlay = showPageLoadingOverlay();
     try {
       const prevSection = this.currentSection;
       this.currentSection = sectionName;
@@ -78,6 +79,7 @@ const sectionManager = {
       this._transitioning = false;
       applyTranslations();
       initNewDots();
+      removeLoadingOverlay();
     }
   },
 
@@ -563,7 +565,7 @@ let domLoadedListener = null;
 domLoadedListener = async () => {
   // Create loading overlay
   const loadingOverlay = document.createElement("div");
-  loadingOverlay.className = "popup-loading-overlay";
+  loadingOverlay.className = "page-loading-overlay";
 
   const spinner = createSpinner();
   loadingOverlay.appendChild(spinner);

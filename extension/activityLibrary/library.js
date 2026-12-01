@@ -1959,10 +1959,19 @@ const isNewer = (remote, local) => {
   return false;
 };
 
+const removeLoadingOverlay = showPageLoadingOverlay();
+const startLibrary = async () => {
+  try {
+    await init();
+  } finally {
+    removeLoadingOverlay();
+  }
+};
+
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", init);
+  document.addEventListener("DOMContentLoaded", startLibrary);
 } else {
-  init();
+  startLibrary();
 }
 
 const migrateToUserScriptSystem = async () => {

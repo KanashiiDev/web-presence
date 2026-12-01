@@ -48,7 +48,13 @@ function startSettings() {
   initNewDots();
 }
 
+const removeLoadingOverlay = showPageLoadingOverlay();
+
 window.addEventListener("load", async () => {
-  await i18n.load("extension");
-  startSettings();
+  try {
+    await i18n.load("extension");
+    startSettings();
+  } finally {
+    removeLoadingOverlay();
+  }
 });
