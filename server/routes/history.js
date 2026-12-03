@@ -2,6 +2,22 @@ const fs = require("fs");
 const { Router } = require("express");
 const { mergeHistories } = require("../utils.js");
 
+// Reads the history file and yields a parsed array; any read/parse failure yields an empty array.
+function readHistoryArray(filePath, callback) {
+  fs.readFile(filePath, "utf8", (readErr, data) => {
+    let history = [];
+    if (!readErr && data) {
+      try {
+        const parsed = JSON.parse(data);
+        if (Array.isArray(parsed)) history = parsed;
+      } catch (e) {
+        console.error("[HISTORY] Parse error:", e.message);
+      }
+    }
+    callback(history);
+  });
+}
+
 function createHistoryRouter(historyFilePath, logFilePath) {
   const router = Router();
 
@@ -15,17 +31,7 @@ function createHistoryRouter(historyFilePath, logFilePath) {
       return res.status(400).json({ error: "title and artist are required strings" });
     }
 
-    fs.readFile(historyFilePath, "utf8", (readErr, data) => {
-      let history = [];
-      if (!readErr && data) {
-        try {
-          const parsed = JSON.parse(data);
-          if (Array.isArray(parsed)) history = parsed;
-        } catch (e) {
-          console.error("[HISTORY] Parse error:", e.message);
-        }
-      }
-
+    readHistoryArray(historyFilePath, (history) => {
       // Skip if identical to the last entry
       const last = history[history.length - 1];
       if (last && last.title === title.trim() && last.artist === artist.trim()) {
@@ -72,17 +78,7 @@ function createHistoryRouter(historyFilePath, logFilePath) {
       return res.status(400).json({ error: "Invalid history data" });
     }
 
-    fs.readFile(historyFilePath, "utf8", (readErr, data) => {
-      let serverHistory = [];
-      if (!readErr && data) {
-        try {
-          const parsed = JSON.parse(data);
-          if (Array.isArray(parsed)) serverHistory = parsed;
-        } catch (e) {
-          console.error("[HISTORY] Parse error:", e.message);
-        }
-      }
-
+    readHistoryArray(historyFilePath, (serverHistory) => {
       const merged = mergeHistories(serverHistory, history);
       const historyData = JSON.stringify(merged, null, 2);
 
@@ -107,17 +103,7 @@ function createHistoryRouter(historyFilePath, logFilePath) {
       return res.status(400).json({ error: "Invalid entries data" });
     }
 
-    fs.readFile(historyFilePath, "utf8", (readErr, data) => {
-      let serverHistory = [];
-      if (!readErr && data) {
-        try {
-          const parsed = JSON.parse(data);
-          if (Array.isArray(parsed)) serverHistory = parsed;
-        } catch (e) {
-          console.error("[HISTORY] Parse error:", e.message);
-        }
-      }
-
+    readHistoryArray(historyFilePath, (serverHistory) => {
       const TOLERANCE_MS = 60 * 2000;
 
       const isMatchingEntry = (serverEntry, deleteEntry) => {

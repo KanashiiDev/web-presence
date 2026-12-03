@@ -24,16 +24,6 @@ const _readMemoryLogs = () => _readEntries("debug_read_memory_logs");
 const _clearLogs = () => _clearEntries("debug_clear_logs");
 const _clearMemoryLogs = () => _clearEntries("debug_clear_memory_logs");
 
-function _fmtTime(ts) {
-  const d = new Date(ts);
-
-  return (
-    [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-") +
-    " " +
-    [String(d.getHours()).padStart(2, "0"), String(d.getMinutes()).padStart(2, "0"), String(d.getSeconds()).padStart(2, "0")].join(":")
-  );
-}
-
 function _makeColGrip(col) {
   const grip = document.createElement("span");
   grip.className = "debug-col-grip";
@@ -52,7 +42,7 @@ function _buildRow(entry, lineNum) {
 
   const time = document.createElement("span");
   time.className = "debug-log-time";
-  time.textContent = _fmtTime(entry.ts);
+  time.textContent = formatLogTimestamp(entry.ts);
 
   const level = document.createElement("span");
   level.className = "debug-log-level";
@@ -411,13 +401,6 @@ function _buildSummaryAndMinimap(filteredEntries) {
 }
 
 // Export
-function _mergeAllEntries(logEntries, activityEntries) {
-  // Tag each entry with its origin so it's still identifiable after merging,
-  // then sort chronologically since the two stores refresh on different intervals.
-  const tagged = [...logEntries.map((e) => ({ ...e, channel: "log" })), ...activityEntries.map((e) => ({ ...e, channel: "activity" }))];
-  return tagged.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
-}
-
 // ts/id are internal bookkeeping (autoincrement DB key, raw epoch ms) that
 // add noise without aiding debugging once entries are already chronologically
 // ordered in the array.
@@ -430,7 +413,7 @@ async function _exportLogs() {
   // Pull fresh copies of both stores at export time, instead of relying on
   // whatever happens to be cached in _debugState / _activityState already.
   const [logEntries, activityEntries] = await Promise.all([_readLogs(), _readMemoryLogs()]);
-  const allEntries = _mergeAllEntries(logEntries, activityEntries);
+  const allEntries = mergeChannelEntries(logEntries, activityEntries);
   const entries = allEntries.map(_stripNoise);
 
   const payload = JSON.stringify(

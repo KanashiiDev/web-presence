@@ -215,25 +215,6 @@ if (window.top !== window) {
 function getVideoInfo() {
   const isValidDuration = (d) => Number.isFinite(d) && d > 0;
 
-  const getRectArea = (el) => {
-    const r = el?.getBoundingClientRect?.();
-    return r ? r.width * r.height : 0;
-  };
-
-  const isHiddenEl = (el) => {
-    if (!el) return true;
-
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden") return true;
-    if (parseFloat(style.opacity) === 0) return true;
-
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 1 || rect.height <= 1) return true;
-    if (rect.bottom < -100 || rect.right < -100) return true;
-
-    return false;
-  };
-
   function detectCasting(videoEl) {
     try {
       if (querySelectorDeep(".jw-flag-casting")) return true;

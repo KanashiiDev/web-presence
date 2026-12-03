@@ -80,24 +80,7 @@ class GitHubStoreService {
 
   /** SemVer or free string comparison → is remote newer? */
   _isNewer(remoteVersion, localVersion) {
-    if (!remoteVersion || !localVersion || remoteVersion === localVersion) return false;
-
-    const toNum = (v) =>
-      String(v)
-        .replace(/[^0-9.]/g, "")
-        .split(".")
-        .map(Number);
-    const r = toNum(remoteVersion);
-    const l = toNum(localVersion);
-    const len = Math.max(r.length, l.length);
-
-    for (let i = 0; i < len; i++) {
-      const rv = r[i] ?? 0;
-      const lv = l[i] ?? 0;
-      if (rv > lv) return true;
-      if (rv < lv) return false;
-    }
-    return false;
+    return isNewerVersion(remoteVersion, localVersion);
   }
 
   // Debounced Storage

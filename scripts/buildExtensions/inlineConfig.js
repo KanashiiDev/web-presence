@@ -18,6 +18,7 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
   // Parser Locales
   inlineUtilsFunctions(["mainParser.js", "background.js"], "common/utils/parser-locales.js", [], "start", true);
   inlineUtilsFunctions(["background.js"], "common/utils/url-utils.js", [], "start");
+  inlineUtilsFunctions(["background.js"], "common/utils/background-helpers.js", [], "start");
 
   // Shared
   inlineUtilsFunctions(["common/utils.js", "popup/selector/selector.js"], ["../shared/dialog.js", "../shared/i18n.js"], [], [], "start");
@@ -45,6 +46,7 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
     "handlePendingTabReload",
     "restartExtension",
     "splitAndTrim",
+    "isNewerVersion",
     "NEW_DOT_INSTALL_VERSION_KEY",
     "newDotRecordInstall",
   ]);
@@ -80,6 +82,8 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
     "normalizeHost",
     "getSafeText",
     "getSafeHref",
+    "getRectArea",
+    "isHiddenEl",
     "delay",
     "DEFAULT_PARSER_OPTIONS",
     "parseUrlPattern",
@@ -146,7 +150,12 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
     "_INLINE_UTILS",
   );
   inlineUtilsFunctions("background.js", ["manager/userScriptWorker.js"], []);
-  inlineUtilsFunctions("iframeParser.js", ["common/utils.js"], ["isPartialClassSelector", "querySelectorDeep", "queryWithPartialClass"], "start");
+  inlineUtilsFunctions(
+    "iframeParser.js",
+    ["common/utils.js"],
+    ["isPartialClassSelector", "querySelectorDeep", "queryWithPartialClass", "getRectArea", "isHiddenEl"],
+    "start",
+  );
 
   // Translation Editor
   inlineUtilsFunctions("background.js", ["translationEditor/modules/config.js"], []);

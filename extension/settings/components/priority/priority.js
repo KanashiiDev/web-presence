@@ -49,20 +49,6 @@ const PriorityStorage = {
   },
 };
 
-function getParserLabel(parser) {
-  return parser?.title || (Array.isArray(parser?.domain) ? parser?.domain[0] : parser?.domain) || "";
-}
-
-function getParserDomains(parser) {
-  const domains = Array.isArray(parser?.domain) ? parser.domain : [parser?.domain];
-  return domains.filter((d) => typeof d === "string" && d);
-}
-
-function getPrimaryParserDomain(parser) {
-  const first = Array.isArray(parser?.domain) ? parser.domain[0] : parser?.domain;
-  return (first || "").replace(/^\*\./, "");
-}
-
 // LIST CONTROLLER
 const PriorityListController = {
   getZones() {
@@ -76,72 +62,34 @@ const PriorityListController = {
     const searchContainer = document.getElementById("prioritySearchContainer");
     if (!searchContainer) return;
 
-    let searchBar = searchContainer.querySelector(".filter-search-bar");
-    if (!searchBar) {
-      searchBar = document.createElement("div");
-      searchBar.className = "filter-search-bar";
+    const built = createSearchBar(searchContainer, "settings.priority.search");
+    if (!built) return;
+    const { input, resetBtn } = built;
 
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "input filter-search-input";
-      input.placeholder = i18n.t("settings.priority.search");
+    // Hiding rows is cheap - no rebuild, no debounce
+    FilterEvents.add(input, "input", (e) => {
+      PriorityState.searchQuery = e.target.value;
+      resetBtn.style.display = e.target.value ? "" : "none";
+      this.applySearch();
+    });
 
-      const resetBtn = document.createElement("button");
-      resetBtn.className = "filter-search-reset";
-      resetBtn.title = i18n.t("common.reset");
+    FilterEvents.add(resetBtn, "click", (e) => {
+      e.stopPropagation();
+      input.value = "";
+      PriorityState.searchQuery = "";
       resetBtn.style.display = "none";
-      resetBtn.appendChild(createSVG(svg_paths.crossIconPaths));
-
-      // Hiding rows is cheap - no rebuild, no debounce
-      FilterEvents.add(input, "input", (e) => {
-        PriorityState.searchQuery = e.target.value;
-        resetBtn.style.display = e.target.value ? "" : "none";
-        this.applySearch();
-      });
-
-      FilterEvents.add(resetBtn, "click", (e) => {
-        e.stopPropagation();
-        input.value = "";
-        PriorityState.searchQuery = "";
-        resetBtn.style.display = "none";
-        this.applySearch();
-      });
-
-      searchBar.append(input, resetBtn);
-      searchContainer.appendChild(searchBar);
-    }
+      this.applySearch();
+    });
   },
 
   // Filter without rebuilding - only the source zone is searchable;
   // priority members always stay visible so dragging out is still possible.
   applySearch() {
-    const zone = document.getElementById("prioritySourceList");
-    if (!zone) return;
-
-    zone.querySelector(".empty-state")?.remove();
-
-    const query = (PriorityState.searchQuery || "").toLowerCase().trim();
-    const rows = zone.querySelectorAll(".priority-item");
-    let visibleCount = 0;
-
-    for (const row of rows) {
-      const show = !query || row.dataset.searchText.includes(query);
-      row.style.display = show ? "" : "none";
-      if (show) visibleCount++;
-    }
-
-    if (rows.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = i18n.t("settings.priority.empty");
-      zone.appendChild(empty);
-    } else if (visibleCount === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = i18n.t("settings.priority.noResults");
-      zone.appendChild(empty);
-    }
-    activateSimpleBar(["prioritySourceList", "priorityList"]);
+    applyTransferSearch(document.getElementById("prioritySourceList"), PriorityState, {
+      emptyKey: "settings.priority.empty",
+      noResultsKey: "settings.priority.noResults",
+      barIds: ["prioritySourceList", "priorityList"],
+    });
   },
 
   render() {
@@ -290,76 +238,23 @@ const PriorityListController = {
   // HTML5 drag & drop across the two zones. Live preview moves the row in the
   // DOM; commit() derives the saved order from the priority zone contents.
   wireDragEvents(row) {
-    const zones = this.getZones();
-
-    const finishDrag = () => {
-      const dragRow = PriorityState.dragRow;
-      if (!dragRow) return;
-      PriorityState.dragRow = null;
-      dragRow.classList.remove("dragging");
-      this.commit();
-    };
-
-    row.addEventListener("dragstart", (e) => {
-      PriorityState.dragRow = row;
-      row.classList.add("dragging");
-      // A row leaving the priority zone frees the dropzone hint during the preview
-      zones.priority.querySelector(".empty-state")?.remove();
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", row.dataset.parserId);
+    wireTransferDragEvents(row, {
+      getZones: () => this.getZones(),
+      state: PriorityState,
+      rowKey: "parserId",
+      memberKey: "priority",
+      commit: () => this.commit(),
     });
-
-    row.addEventListener("dragover", (e) => {
-      const dragRow = PriorityState.dragRow;
-      if (!dragRow || dragRow === row) return;
-      e.preventDefault();
-      e.stopPropagation();
-
-      const zone = row.parentElement;
-      // Reordering inside the source zone is meaningless - priority members only
-      if (zone === zones.source && dragRow.parentElement === zones.source) return;
-
-      const rect = row.getBoundingClientRect();
-      const after = e.clientY > rect.top + rect.height / 2;
-      zone.insertBefore(dragRow, after ? row.nextSibling : row);
-    });
-
-    row.addEventListener("drop", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      finishDrag();
-    });
-
-    row.addEventListener("dragend", () => finishDrag());
   },
 
   // Zone level drop targets - make gap and empty areas of both columns droppable
   initZoneDropTargets() {
-    const zones = this.getZones();
-    if (!zones.source || !zones.priority) return;
-
-    for (const zone of [zones.source, zones.priority]) {
-      zone.addEventListener("dragover", (e) => {
-        const dragRow = PriorityState.dragRow;
-        if (!dragRow) return;
-        e.preventDefault();
-
-        // Hovering the empty area of the priority zone appends the row last
-        if (zone === zones.priority && dragRow.parentElement !== zones.priority) {
-          const content = zones.priority.querySelector(".simplebar-content");
-          (content ?? zones.priority).appendChild(dragRow);
-        }
-      });
-
-      zone.addEventListener("drop", (e) => {
-        if (!PriorityState.dragRow) return;
-        e.preventDefault();
-        const dragRow = PriorityState.dragRow;
-        PriorityState.dragRow = null;
-        dragRow.classList.remove("dragging");
-        this.commit();
-      });
-    }
+    initTransferZoneDropTargets({
+      getZones: () => this.getZones(),
+      state: PriorityState,
+      memberKey: "priority",
+      commit: () => this.commit(),
+    });
   },
 };
 

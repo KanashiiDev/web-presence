@@ -79,11 +79,11 @@ function createSpinner(extraClass = "", tag = "div") {
   return Object.assign(document.createElement(tag), { className: `spinner${extraClass ? " " + extraClass : ""}` });
 }
 
-function showPageLoadingOverlay() {
+function showPageLoadingOverlay(target) {
   const overlay = document.createElement("div");
   overlay.className = "page-loading-overlay";
   overlay.appendChild(createSpinner());
-  (document.body || document.documentElement).appendChild(overlay);
+  (target || document.body || document.documentElement).appendChild(overlay);
   return () => overlay.remove();
 }
 

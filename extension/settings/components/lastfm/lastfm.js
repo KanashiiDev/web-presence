@@ -92,37 +92,8 @@ const LastFmStorage = {
 };
 
 // HELPERS
-function dKey(encodedData, salt = "LastFmExtensionKey") {
-  try {
-    const decoded = atob(encodedData);
-    let result = "";
-    const sl = salt.length;
-
-    for (let i = 0; i < decoded.length; i++) {
-      result += String.fromCharCode(decoded.charCodeAt(i) ^ salt.charCodeAt(i % sl) ^ ((i * 31) & 0xff));
-    }
-    return result;
-  } catch (e) {
-    return "";
-  }
-}
-
-function lfGetParserLabel(parser) {
-  return parser?.title || (Array.isArray(parser?.domain) ? parser?.domain[0] : parser?.domain) || "";
-}
-
 function lfGetParserMode(parser) {
   return parser?.mode || "listen";
-}
-
-function lfGetParserDomains(parser) {
-  const domains = Array.isArray(parser?.domain) ? parser.domain : [parser?.domain];
-  return domains.filter((d) => typeof d === "string" && d);
-}
-
-function lfGetPrimaryParserDomain(parser) {
-  const first = Array.isArray(parser?.domain) ? parser.domain[0] : parser?.domain;
-  return (first || "").replace(/^\*\./, "");
 }
 
 // Mirrors extension/background/lastfm.js defaults. Shared credentials ship with the app;
@@ -188,71 +159,33 @@ const LastFmListController = {
     const searchContainer = document.getElementById("lfSearchContainer");
     if (!searchContainer) return;
 
-    let searchBar = searchContainer.querySelector(".filter-search-bar");
-    if (!searchBar) {
-      searchBar = document.createElement("div");
-      searchBar.className = "filter-search-bar";
+    const built = createSearchBar(searchContainer, "settings.lastfm.sourcesSearch");
+    if (!built) return;
+    const { input, resetBtn } = built;
 
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "input filter-search-input";
-      input.placeholder = i18n.t("settings.lastfm.sourcesSearch");
+    // Hiding rows is cheap: no rebuild, no debounce
+    input.addEventListener("input", (e) => {
+      LastFmState.searchQuery = e.target.value;
+      resetBtn.style.display = e.target.value ? "" : "none";
+      this.applySearch();
+    });
 
-      const resetBtn = document.createElement("button");
-      resetBtn.className = "filter-search-reset";
-      resetBtn.title = i18n.t("common.reset");
+    resetBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      input.value = "";
+      LastFmState.searchQuery = "";
       resetBtn.style.display = "none";
-      resetBtn.appendChild(createSVG(svg_paths.crossIconPaths));
-
-      // Hiding rows is cheap: no rebuild, no debounce
-      input.addEventListener("input", (e) => {
-        LastFmState.searchQuery = e.target.value;
-        resetBtn.style.display = e.target.value ? "" : "none";
-        this.applySearch();
-      });
-
-      resetBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        input.value = "";
-        LastFmState.searchQuery = "";
-        resetBtn.style.display = "none";
-        this.applySearch();
-      });
-
-      searchBar.append(input, resetBtn);
-      searchContainer.appendChild(searchBar);
-    }
+      this.applySearch();
+    });
   },
 
   // Filter without rebuilding; only the source zone is searchable, allow list stays visible.
   applySearch() {
-    const zone = document.getElementById("lfSourceList");
-    if (!zone) return;
-
-    zone.querySelector(".empty-state")?.remove();
-
-    const query = (LastFmState.searchQuery || "").toLowerCase().trim();
-    const rows = zone.querySelectorAll(".priority-item");
-    let visibleCount = 0;
-
-    for (const row of rows) {
-      const show = !query || row.dataset.searchText.includes(query);
-      row.style.display = show ? "" : "none";
-      if (show) visibleCount++;
-    }
-
-    if (rows.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = i18n.t("settings.lastfm.sourcesEmpty");
-      zone.appendChild(empty);
-    } else if (visibleCount === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = i18n.t("settings.lastfm.noResults");
-      zone.appendChild(empty);
-    }
-    activateSimpleBar(["lfSourceList", "lfAllowList"]);
+    applyTransferSearch(document.getElementById("lfSourceList"), LastFmState, {
+      emptyKey: "settings.lastfm.sourcesEmpty",
+      noResultsKey: "settings.lastfm.noResults",
+      barIds: ["lfSourceList", "lfAllowList"],
+    });
   },
 
   // Dropzone hint shows only when the allow list is empty.
@@ -277,7 +210,7 @@ const LastFmListController = {
     const parsersByLabel = new Map();
     for (const parser of LastFmState.parserList) {
       if (parser?.mode && parser?.mode !== "listen") continue;
-      const label = lfGetParserLabel(parser);
+      const label = getParserLabel(parser);
       if (label && !parsersByLabel.has(label)) parsersByLabel.set(label, parser);
     }
 
@@ -292,7 +225,7 @@ const LastFmListController = {
     const allowedNames = new Set(LastFmState.sources);
     for (const parser of LastFmState.parserList) {
       if (parser?.mode && parser?.mode !== "listen") continue;
-      const label = lfGetParserLabel(parser);
+      const label = getParserLabel(parser);
       if (!label || allowedNames.has(label)) continue;
       zones.source.appendChild(this.createAllowItem(parser, label, { member: false }));
     }
@@ -357,7 +290,7 @@ const LastFmListController = {
     const row = document.createElement("div");
     row.className = "priority-item";
     row.dataset.sourceName = name;
-    row.dataset.searchText = `${name} ${parser ? lfGetParserDomains(parser).join(" ") : ""}`.toLowerCase();
+    row.dataset.searchText = `${name} ${parser ? getParserDomains(parser).join(" ") : ""}`.toLowerCase();
     row.draggable = true;
 
     const grip = document.createElement("span");
@@ -373,7 +306,7 @@ const LastFmListController = {
       icon.className = "parser-icon hidden-visibility";
       icon.loading = "lazy";
       icon.decoding = "async";
-      const primaryDomain = lfGetPrimaryParserDomain(parser);
+      const primaryDomain = getPrimaryParserDomain(parser);
       icon.dataset.src = primaryDomain;
       icon.addEventListener("click", () => window.open(parser.homepage || `https://${primaryDomain}`, "_blank", "noopener,noreferrer"));
       iconWrap.appendChild(icon);
@@ -392,7 +325,7 @@ const LastFmListController = {
     const title = document.createElement("span");
     title.className = "parser-title priority-title";
     title.textContent = name;
-    const domainText = parser ? lfGetParserDomains(parser).join(", ") : "";
+    const domainText = parser ? getParserDomains(parser).join(", ") : "";
     title.title = domainText;
     row.appendChild(title);
 
@@ -404,76 +337,23 @@ const LastFmListController = {
 
   // HTML5 drag & drop across zones. Live preview moves the row; commit() saves zone contents.
   wireDragEvents(row) {
-    const zones = this.getZones();
-
-    const finishDrag = () => {
-      const dragRow = LastFmState.dragRow;
-      if (!dragRow) return;
-      LastFmState.dragRow = null;
-      dragRow.classList.remove("dragging");
-      this.commit();
-    };
-
-    row.addEventListener("dragstart", (e) => {
-      LastFmState.dragRow = row;
-      row.classList.add("dragging");
-      // A row leaving the allow list zone frees the dropzone hint during the preview
-      zones.allow.querySelector(".empty-state")?.remove();
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", row.dataset.sourceName);
+    wireTransferDragEvents(row, {
+      getZones: () => this.getZones(),
+      state: LastFmState,
+      rowKey: "sourceName",
+      memberKey: "allow",
+      commit: () => this.commit(),
     });
-
-    row.addEventListener("dragover", (e) => {
-      const dragRow = LastFmState.dragRow;
-      if (!dragRow || dragRow === row) return;
-      e.preventDefault();
-      e.stopPropagation();
-
-      const zone = row.parentElement;
-      // Reordering inside the source zone is meaningless - allow list members only
-      if (zone === zones.source && dragRow.parentElement === zones.source) return;
-
-      const rect = row.getBoundingClientRect();
-      const after = e.clientY > rect.top + rect.height / 2;
-      zone.insertBefore(dragRow, after ? row.nextSibling : row);
-    });
-
-    row.addEventListener("drop", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      finishDrag();
-    });
-
-    row.addEventListener("dragend", () => finishDrag());
   },
 
   // Zone drop targets: gaps and empty areas of both columns are droppable.
   initZoneDropTargets() {
-    const zones = this.getZones();
-    if (!zones.source || !zones.allow) return;
-
-    for (const zone of [zones.source, zones.allow]) {
-      zone.addEventListener("dragover", (e) => {
-        const dragRow = LastFmState.dragRow;
-        if (!dragRow) return;
-        e.preventDefault();
-
-        // Hovering the empty area of the allow list zone appends the row last
-        if (zone === zones.allow && dragRow.parentElement !== zones.allow) {
-          const content = zones.allow.querySelector(".simplebar-content");
-          (content ?? zones.allow).appendChild(dragRow);
-        }
-      });
-
-      zone.addEventListener("drop", (e) => {
-        if (!LastFmState.dragRow) return;
-        e.preventDefault();
-        const dragRow = LastFmState.dragRow;
-        LastFmState.dragRow = null;
-        dragRow.classList.remove("dragging");
-        this.commit();
-      });
-    }
+    initTransferZoneDropTargets({
+      getZones: () => this.getZones(),
+      state: LastFmState,
+      memberKey: "allow",
+      commit: () => this.commit(),
+    });
   },
 };
 

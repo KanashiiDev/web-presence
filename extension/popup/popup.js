@@ -68,7 +68,8 @@ const sectionManager = {
     if (this.currentSection === sectionName) return;
     if (this._transitioning) return;
     this._transitioning = true;
-    const removeLoadingOverlay = showPageLoadingOverlay();
+    const overlayTarget = document.querySelector(".content");
+    const removeLoadingOverlay = showPageLoadingOverlay(overlayTarget);
     try {
       const prevSection = this.currentSection;
       this.currentSection = sectionName;

@@ -300,18 +300,12 @@ const clearRpcForTab = async (tabId, reason = "Tab closed") => {
       state.pendingUpdates.delete(tabId);
 
       // if there is an audible timer, cancel it
-      if (state.audibleTimers?.has(tabId)) {
-        clearTimeout(state.audibleTimers.get(tabId));
-        state.audibleTimers.delete(tabId);
-      }
+      clearAudibleTimer(tabId);
 
       // Abort the pending fetch
-      const controller = state.pendingFetches.get(tabId);
-      if (controller) {
-        controller.abort();
+      if (abortPendingFetch(tabId)) {
         logInfo(`[background:clearRpcForTab]: aborted fetch for tab ${tabId}`, { tabId });
       }
-      state.pendingFetches.delete(tabId);
 
       if (wasActive) {
         let tab;
@@ -350,18 +344,9 @@ const clearRpcForTab = async (tabId, reason = "Tab closed") => {
           logInfo(`[background:clearRpcForTab]: Cleared RPC for tab ${tabId} via web-only`, { tabId, hostname: domain, tabUrl: url });
         } else {
           try {
-            const response = await fetchWithTimeout(
-              `http://localhost:${state.serverPort}/clear-rpc`,
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ clientId: `tab_${tabId}` }),
-              },
-              CONFIG.requestTimeout,
-            );
+            const response = await serverPost("/clear-rpc", { clientId: `tab_${tabId}` });
             if (typeof response?.ok === "boolean" && !response.ok) {
-              const errorBody = await response.json().catch(() => ({}));
-              const detail = errorBody && typeof errorBody === "object" && errorBody.error ? String(errorBody.error) : "unknown";
+              const detail = await getRpcErrorDetail(response);
               throw new Error(`HTTP ${response.status}: ${detail}`);
             }
             logInfo(`[background:clearRpcForTab]: Cleared RPC for tab ${tabId}`, { tabId, hostname: domain, tabUrl: url });
@@ -608,18 +593,9 @@ const sendCustomStatusUpdate = async () => {
       const webOnlyActivity = formatForWebConnection(rawActivity);
       await sendToWebOnlyBridge({ activity: webOnlyActivity });
     } else {
-      const response = await fetchWithTimeout(
-        `http://localhost:${state.serverPort}/update-rpc`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        },
-        CONFIG.requestTimeout,
-      );
+      const response = await serverPost("/update-rpc", payload);
       if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
-        const detail = errorBody && typeof errorBody === "object" && errorBody.error ? String(errorBody.error) : "unknown";
+        const detail = await getRpcErrorDetail(response);
         throw new Error(`RPC ${response.status}: ${detail}`);
       }
       await response.text();
@@ -651,15 +627,7 @@ const clearCustomStatus = async () => {
     if (state.webOnlyMode) {
       await sendToWebOnlyBridge({ activity: null });
     } else {
-      await fetchWithTimeout(
-        `http://localhost:${state.serverPort}/clear-rpc`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ clientId }),
-        },
-        CONFIG.requestTimeout,
-      );
+      await serverPost("/clear-rpc", { clientId });
     }
     logInfo("[background:clearCustomStatus]: Custom status activity cleared", { clientId, webOnlyMode: state.webOnlyMode });
     return true;
@@ -690,15 +658,7 @@ const clearAllRpcActivity = async () => {
   }
 
   try {
-    const response = await fetchWithTimeout(
-      `http://localhost:${state.serverPort}/clear-rpc`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientId }),
-      },
-      CONFIG.requestTimeout,
-    );
+    const response = await serverPost("/clear-rpc", { clientId });
     const body = await response.json().catch(() => ({}));
     if (typeof response.ok === "boolean" && !response.ok) {
       throw new Error(`HTTP ${response.status}: ${body?.error || "unknown"}`);
@@ -851,19 +811,9 @@ const updateRpc = async (data, tabId) => {
       const webOnlyActivity = formatForWebConnection(rawActivity);
       await sendToWebOnlyBridge({ activity: webOnlyActivity });
     } else {
-      const response = await fetchWithTimeout(
-        `http://localhost:${state.serverPort}/update-rpc`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        },
-        CONFIG.requestTimeout,
-      );
+      const response = await serverPost("/update-rpc", payload, { signal: controller.signal });
       if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
-        const detail = errorBody && typeof errorBody === "object" && errorBody.error ? String(errorBody.error) : "unknown";
+        const detail = await getRpcErrorDetail(response);
         throw new Error(`RPC ${response.status}: ${detail}`);
       }
       await response.text();
@@ -1354,9 +1304,7 @@ function formatForWebConnection(activity) {
 }
 
 async function sendToWebOnlyBridge(payload) {
-  const discordTabs = await browser.tabs.query({
-    url: ["https://discord.com/*"],
-  });
+  const discordTabs = await getDiscordTabs();
 
   if (!discordTabs.length) {
     logInfo("[background:sendToWebOnlyBridge] No Discord tabs found");

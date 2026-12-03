@@ -74,15 +74,7 @@ const initLanguageSelect = async (container) => {
 
     container.appendChild(wrapper);
 
-    new TomSelect(select, {
-      controlInput: null,
-      sortField: false,
-      plugins: {
-        auto_width: { isExtension: true, maxWidth: 125 },
-        simplebar: {
-          isExtension: true,
-        },
-      },
+    createTomSelect(select, {
       onChange: async () => {
         await browser.storage.local.set({ lang: select.value });
         window.location.reload();

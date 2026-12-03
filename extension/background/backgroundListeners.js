@@ -3,13 +3,7 @@ const MEMO_LIMITS = { scripts: 20, scopes: 10, keys: 50, valueLength: 8192 };
 const MEMO_FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
 const memoStore = new Map(); // tabId -> { host, scripts: Map<scriptId, Map<scope, bucket>> }
 
-const memoHostOf = (url) => {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "").toLowerCase();
-  } catch {
-    return null;
-  }
-};
+const memoHostOf = (url) => normalizeHost(url) || null;
 
 const memoScopeOf = (scope) => {
   let s = null;
@@ -120,15 +114,6 @@ const handleSaveUserScript = async (req) => {
   logInfo("[background:handleSaveUserScript]: Saving script id:", scriptData?.id, "previousId:", previousId ?? "none");
   const fromImport = req.fromImport;
   const scriptsList = await scriptManager.storage.getScripts();
-
-  const cleanDomain = (d) => {
-    if (!d) return "";
-    return d
-      .replace(/^https?:\/\//, "")
-      .replace(/^www\./, "")
-      .replace(/\/.*$/, "")
-      .trim();
-  };
 
   if (Array.isArray(scriptData.domain)) {
     scriptData.domain = scriptData.domain.map(cleanDomain).filter(Boolean);
@@ -789,23 +774,15 @@ const handleFilterHistoryReplace = async (request) => {
 
 const handleAddHistoryToServer = async ({ image, title, artist, source, link, date, mode }) => {
   try {
-    const response = await fetchWithTimeout(
-      `http://localhost:${state.serverPort}/add-history`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          artist,
-          image: image || "",
-          source: source || "",
-          link: link || "",
-          date,
-          mode,
-        }),
-      },
-      CONFIG.requestTimeout,
-    );
+    const response = await serverPost("/add-history", {
+      title,
+      artist,
+      image: image || "",
+      source: source || "",
+      link: link || "",
+      date,
+      mode,
+    });
 
     if (!response.ok) {
       throw new Error(`Server responded with ${response.status}`);
@@ -834,15 +811,7 @@ const handleSyncHistory = async () => {
       total_listened_ms: entry.ms || 0,
     }));
 
-    const response = await fetchWithTimeout(
-      `http://localhost:${state.serverPort}/sync-history`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ history: fullHistory }),
-      },
-      CONFIG.requestTimeout,
-    );
+    const response = await serverPost("/sync-history", { history: fullHistory });
 
     if (!response.ok) {
       throw new Error(`Server responded with ${response.status}`);
@@ -897,15 +866,7 @@ const handleSyncDeleteToServer = async (req) => {
       date: entry.p,
     }));
 
-    await fetchWithTimeout(
-      `http://localhost:${state.serverPort}/delete-history-entries`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ entries: serverEntries }),
-      },
-      CONFIG.requestTimeout,
-    );
+    await serverPost("/delete-history-entries", { entries: serverEntries });
     return { ok: true };
   } catch (err) {
     logError("[background:handleSyncDeleteToServer]: Server history delete error:", err);
@@ -983,9 +944,7 @@ const handleUpdateRpc = async (req, sender) => {
   const isAudible = tabInfo.audible ?? false;
   const isPlaying = !!(isAudible || req.data?.isPlaying);
 
-  if (isAudible && state.audibleTimers.has(tabId)) {
-    clearTimeout(state.audibleTimers.get(tabId));
-    state.audibleTimers.delete(tabId);
+  if (isAudible && clearAudibleTimer(tabId)) {
     logInfo(`[background]: Tab ${tabId} resumed audio in UPDATE_RPC, timer cancelled`, { tabId, hostname: tab.url ? new URL(tab.url).hostname : null, tabUrl: tab.url });
   }
 
@@ -1048,15 +1007,7 @@ const handleGetRpcPort = async () => {
 
 const handleUpdateRpcPort = async (req) => {
   try {
-    const response = await fetchWithTimeout(
-      `http://localhost:${state.serverPort}/update-port`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(req.data),
-      },
-      CONFIG.requestTimeout,
-    );
+    const response = await serverPost("/update-port", req.data);
 
     return { ok: true, port: req.data.port };
   } catch (err) {
@@ -1067,15 +1018,7 @@ const handleUpdateRpcPort = async (req) => {
 
 const handleUpdatediscordWebPort = async (req) => {
   try {
-    const response = await fetchWithTimeout(
-      `http://localhost:${state.serverPort}/update-web-bridge-port`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(req.data),
-      },
-      CONFIG.requestTimeout,
-    );
+    const response = await serverPost("/update-web-bridge-port", req.data);
 
     return { ok: true, port: req.data.port };
   } catch (err) {
@@ -1141,9 +1084,7 @@ const handleIsRpcConnected = async () => {
 
   try {
     if (state.webOnlyMode) {
-      const discordTabs = await browser.tabs.query({
-        url: ["https://discord.com/*"],
-      });
+      const discordTabs = await getDiscordTabs();
 
       if (!discordTabs.length) {
         return {
@@ -2195,9 +2136,7 @@ const setupListeners = () => {
     memoStore.delete(tabId);
 
     // Cancel pending network operations
-    const controller = state.pendingFetches.get(tabId);
-    if (controller) controller.abort();
-    state.pendingFetches.delete(tabId);
+    abortPendingFetch(tabId);
 
     // Clear RPC
     await clearRpcForTab(tabId, "tab removed").catch((err) => logError("[background:clearRpcForTab]: ", err));
@@ -2238,10 +2177,7 @@ const setupListeners = () => {
         const pingRes = await safePingTab(tabId).catch(() => null);
         if (!pingRes?.isPlaying) {
           logInfo(`[background]: Tab ${tabId} muted and not playing, clearing RPC`, { tabId });
-          if (state.audibleTimers.has(tabId)) {
-            clearTimeout(state.audibleTimers.get(tabId));
-            state.audibleTimers.delete(tabId);
-          }
+          clearAudibleTimer(tabId);
           await clearRpcForTab(tabId, "tab muted").catch((err) => logError("[background:clearRpcForTab]:", err));
           state.tabUrlMap.delete(tabId);
           return;
@@ -2283,10 +2219,7 @@ const setupListeners = () => {
 
       // If the domain has changed, clear it immediately
       if (shouldClearImmediately) {
-        if (state.audibleTimers.has(tabId)) {
-          clearTimeout(state.audibleTimers.get(tabId));
-          state.audibleTimers.delete(tabId);
-        }
+        clearAudibleTimer(tabId);
 
         await clearRpcForTab(tabId, "domain/navigation changed").catch((err) => logError("[background:clearRpcForTab]: ", err));
         state.tabUrlMap.set(tabId, newUrl);
@@ -2304,9 +2237,7 @@ const setupListeners = () => {
         }
 
         // If there is an audible timer, cancel it
-        if (state.audibleTimers.has(tabId)) {
-          clearTimeout(state.audibleTimers.get(tabId));
-          state.audibleTimers.delete(tabId);
+        if (clearAudibleTimer(tabId)) {
           logInfo(`[background]: Tab ${tabId} audible resumed, cleanup timer cancelled`, { tabId });
         }
       } else {

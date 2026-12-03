@@ -92,16 +92,7 @@ async function renderOption(key, mode, data, container, settingKey, addListener,
 
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        const ts = new TomSelect(input, {
-          controlInput: null,
-          sortField: false,
-          plugins: {
-            auto_width: { isExtension: true, maxWidth: 125 },
-            simplebar: {
-              isExtension: true,
-            },
-          },
-        });
+        createTomSelect(input);
       });
 
       input.addEventListener("change", async () => {

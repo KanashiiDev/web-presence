@@ -371,7 +371,7 @@ const recomputePendingUpdates = () => {
     for (const meta of repo.scripts ?? []) {
       const sid = meta.id ?? generateScriptId(meta);
       const local = installedMap.get(sid);
-      if (local?.version && isNewer(meta.version, local.version)) {
+      if (local?.version && isNewerVersion(meta.version, local.version)) {
         state.pendingUpdates.push({ repoId: repo.id, scriptMeta: meta });
       }
     }
@@ -1126,7 +1126,7 @@ const applyFiltersInPlace = (block, resetPage = false) => {
   const matching = allScripts.filter((meta) => {
     const sid = meta.id ?? generateScriptId(meta);
     const local = findLocal(installedMap, sid, meta);
-    const hasUpdate = local?.version && isNewer(meta.version, local.version);
+    const hasUpdate = local?.version && isNewerVersion(meta.version, local.version);
 
     const matchFilter = (filter !== "installed" || !!local) && (filter !== "updates" || !!hasUpdate) && (filter !== "new" || state.newScriptIds.has(sid));
 
@@ -1230,27 +1230,16 @@ const readMemoryLogsForReport = async () => {
   }
 };
 
-const mergeAllEntries = (logEntries, activityEntries) => {
-  const tagged = [...logEntries.map((e) => ({ ...e, channel: "log" })), ...activityEntries.map((e) => ({ ...e, channel: "activity" }))];
-  return tagged.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
-};
-
 const readDebugLogsForReport = async () => {
   try {
     const [logRes, memRes] = await Promise.all([msg("debug_read_logs"), msg("debug_read_memory_logs")]);
     const logEntries = Array.isArray(logRes?.entries) ? logRes.entries : [];
     const memEntries = Array.isArray(memRes?.entries) ? memRes.entries : [];
-    return mergeAllEntries(logEntries, memEntries);
+    return mergeChannelEntries(logEntries, memEntries);
   } catch (err) {
     logError("[library:reportIssue]: Failed to read logs:", err);
     return [];
   }
-};
-
-const formatReportLogTimestamp = (ts) => {
-  const d = new Date(ts);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 };
 
 const REPORT_LOG_MESSAGE_MAX = 500;
@@ -1278,10 +1267,10 @@ const formatReportLogs = (entries, limit = REPORT_LOG_ENTRY_LIMIT) => {
   const recent = limit > 0 ? entries.slice(-limit) : entries;
 
   const lines = recent.map((entry) => {
-    const date = formatReportLogTimestamp(entry.ts);
+    const date = formatLogTimestamp(entry.ts);
     const level = String(entry.level ?? "info").toUpperCase();
     const source = entry.source ? ` ${entry.source}` : "";
-    const count = entry.count > 1 ? ` (x${entry.count}${entry.lastTs ? `, until ${formatReportLogTimestamp(entry.lastTs).slice(11)}` : ""})` : "";
+    const count = entry.count > 1 ? ` (x${entry.count}${entry.lastTs ? `, until ${formatLogTimestamp(entry.lastTs).slice(11)}` : ""})` : "";
     return `${date}  [${level}]${source}: ${sanitizeReportLogMessage(entry.msg)}${count}`;
   });
 
@@ -1676,7 +1665,7 @@ const buildScriptActionButtons = (actionsEl, row, meta, sid, repoId, local, hasU
 const updateScriptRowInPlace = (row, meta, repoId, installedMap) => {
   const sid = meta.id ?? generateScriptId(meta);
   const local = findLocal(installedMap, sid, meta);
-  const hasUpdate = local?.version && isNewer(meta.version, local.version);
+  const hasUpdate = local?.version && isNewerVersion(meta.version, local.version);
 
   row.classList.remove("update-available", "installed");
 
@@ -1739,7 +1728,7 @@ const findLocal = (installedMap, sid, meta) => {
 const renderScriptRow = (meta, repoId, installedMap) => {
   const sid = meta.id ?? generateScriptId(meta);
   const local = findLocal(installedMap, sid, meta);
-  const hasUpdate = local?.version && isNewer(meta.version, local.version);
+  const hasUpdate = local?.version && isNewerVersion(meta.version, local.version);
   const isInstalled = !!local;
   const domain = Array.isArray(meta.domain) ? meta.domain[0] : (meta.domain ?? "");
   const primaryDomain = (domain || "").replace(/^\*\./, "");
@@ -1938,25 +1927,6 @@ const generateScriptId = (meta) => {
   const id = generateParserKey(domain, patterns, meta.authors);
   scriptIdCache.set(meta, id);
   return id;
-};
-
-const isNewer = (remote, local) => {
-  if (!remote || !local || remote === local) return false;
-  const toNum = (v) =>
-    String(v)
-      .replace(/[^0-9.]/g, "")
-      .split(".")
-      .map(Number);
-  const r = toNum(remote);
-  const l = toNum(local);
-  const len = Math.max(r.length, l.length);
-  for (let i = 0; i < len; i++) {
-    const rv = r[i] ?? 0;
-    const lv = l[i] ?? 0;
-    if (rv > lv) return true;
-    if (rv < lv) return false;
-  }
-  return false;
 };
 
 const removeLoadingOverlay = showPageLoadingOverlay();

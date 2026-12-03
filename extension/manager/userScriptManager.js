@@ -451,50 +451,15 @@ class UserScriptUI {
       });
     });
 
-    const resizer = document.querySelector(".usm-resizer");
-    const sidebar = document.querySelector(".usm-sidebar");
-    if (resizer && sidebar) {
-      let startX = 0;
-      let startWidth = 0;
-      const onMove = (e) => {
-        const width = startWidth + (e.clientX - startX);
-        sidebar.style.flexBasis = `${Math.round(Math.min(Math.max(width, 220), 520))}px`;
-      };
-      const onUp = () => {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-        this.saveSidebarWidth();
-      };
-      resizer.addEventListener("mousedown", (e) => {
-        if (sidebar.classList.contains("collapsed")) return;
-        e.preventDefault();
-        startX = e.clientX;
-        startWidth = sidebar.getBoundingClientRect().width;
-        window.addEventListener("mousemove", onMove);
-        window.addEventListener("mouseup", onUp);
-      });
-    }
+    initSidebarResizer({ onSave: () => this.saveSidebarWidth() });
   }
 
   async saveSidebarWidth() {
-    const sidebar = document.querySelector(".usm-sidebar");
-    if (!sidebar || sidebar.classList.contains("collapsed")) return;
-    const width = sidebar.getBoundingClientRect().width;
-    try {
-      await browser.storage.local.set({ usmSidebarWidth: width });
-    } catch (_) {}
+    await saveSidebarWidthToStorage("usmSidebarWidth");
   }
 
   async restoreSidebarWidth() {
-    try {
-      const { usmSidebarWidth } = await browser.storage.local.get("usmSidebarWidth");
-      const sidebar = document.querySelector(".usm-sidebar");
-      if (sidebar && usmSidebarWidth) {
-        const clamped = Math.round(Math.min(Math.max(usmSidebarWidth, 220), 520));
-        sidebar.style.flexBasis = `${clamped}px`;
-        sidebar.style.width = `${clamped}px`;
-      }
-    } catch (_) {}
+    await restoreSidebarWidthFromStorage("usmSidebarWidth", true);
   }
 
   async switchTab(tab) {
@@ -2271,7 +2236,7 @@ class UserScriptUI {
     this._showMissingTranslations = false;
     this.syncLocaleKeysFromCode();
     const domainRaw = document.getElementById("inDomain").value.trim();
-    const domain = domainRaw.includes(",") ? splitAndTrim(domainRaw).map((d) => this.cleanDomain(d)) : this.cleanDomain(domainRaw);
+    const domain = domainRaw.includes(",") ? splitAndTrim(domainRaw).map((d) => cleanDomain(d)) : cleanDomain(domainRaw);
     const domainEmpty = Array.isArray(domain) ? domain.length === 0 : !domain;
     if (domainEmpty) {
       this.showMessage(i18n.t("userscript.editor.warn.emptyDomain"), "error");
@@ -2596,14 +2561,6 @@ class UserScriptUI {
     }
   }
 
-  cleanDomain = (d) => {
-    return d
-      .replace(/^https?:\/\//, "")
-      .replace(/^www\./, "")
-      .replace(/\/.*$/, "")
-      .trim();
-  };
-
   async onDelete(id, title) {
     if (
       !(await showConfirm("", {
@@ -2741,10 +2698,10 @@ ${codeIndented}
           .split(",")
           .map((d) => d.trim().replace(/^["'`]|["'`]$/g, ""))
           .filter(Boolean)
-          .map((d) => this.cleanDomain(d));
+          .map((d) => cleanDomain(d));
         domain = arr.length === 1 ? arr[0] : arr;
       } else if (domainStringMatch) {
-        domain = this.cleanDomain(domainStringMatch[1]);
+        domain = cleanDomain(domainStringMatch[1]);
       } else {
         domain = "";
       }
@@ -2919,120 +2876,18 @@ ${codeIndented}
   }
 
   async showImportModalSelection(duplicates, newScripts, existing) {
-    return new Promise((resolve) => {
-      const { modal, content } = createModal();
-
-      const title = document.createElement("h2");
-      title.textContent = i18n.t("userscript.import.title");
-      content.appendChild(title);
-
-      const contentWrapper = document.createElement("div");
-      contentWrapper.className = "modal-content-wrapper";
-      contentWrapper.id = "importModalBody";
-      content.appendChild(contentWrapper);
-
-      // List Sections
-      const sections = [];
-
-      if (duplicates.length) {
-        sections.push({
-          header: i18n.t("userscript.import.conflict"),
-          list: duplicates,
-          prefix: "dup",
-          options: [
-            ["overwrite", i18n.t("userscript.import.conflict.overwrite")],
-            ["skip", i18n.t("button.skip")],
-          ],
-        });
-      }
-
-      if (newScripts.length) {
-        sections.push({
-          header: i18n.t("userscript.import.new"),
-          list: newScripts,
-          prefix: "new",
-          options: [
-            ["add", i18n.t("common.add")],
-            ["skip", i18n.t("button.skip")],
-          ],
-        });
-      }
-
-      sections.forEach((sec) => {
-        const div = document.createElement("div");
-        div.className = "section";
-        const header = document.createElement("h4");
-        header.textContent = sec.header;
-        div.appendChild(header);
-        sec.list.forEach((s, i) => div.appendChild(this.createSelectItem(s, i, sec.prefix, sec.options)));
-        contentWrapper.appendChild(div);
-      });
-
-      const duplicateButtons = this.createGroupButtons([
-        { text: i18n.t("userscript.import.conflict.overwrite.text"), list: duplicates, prefix: "dup", value: "overwrite" },
-        { text: i18n.t("userscript.import.conflict.skip.text"), list: duplicates, prefix: "dup", value: "skip" },
-      ]);
-
-      const newButtons = this.createGroupButtons([
-        { text: i18n.t("userscript.import.new.all"), list: newScripts, prefix: "new", value: "add" },
-        { text: i18n.t("userscript.import.new.skip"), list: newScripts, prefix: "new", value: "skip" },
-      ]);
-
-      if (duplicates.length) {
-        content.appendChild(duplicateButtons);
-      }
-      if (newScripts.length) {
-        content.appendChild(newButtons);
-      }
-
-      // Result
-      let importFinished = true;
-      const resultContainer = document.createElement("div");
-      resultContainer.className = "result-container";
-      content.appendChild(resultContainer);
-
-      // Confirm & Close
-      const confirmBtn = this.createButton(i18n.t("userscript.import.confirm"), async () => {
-        if (importFinished) {
-          importFinished = false;
-          confirmBtn.textContent = i18n.t("common.wait");
-          this.saveUserSelection(duplicates, "dup");
-          this.saveUserSelection(newScripts, "new");
-          const results = await this.processImport([...duplicates, ...newScripts], existing);
-          this.showResults(resultContainer, results);
-          confirmBtn.textContent = i18n.t("userscript.import.confirm");
-          importFinished = true;
-          contentWrapper.remove();
-        }
-      });
-      confirmBtn.className = "btn confirm-button";
-
-      const closeBtn = this.createButton(i18n.t("common.close"), async () => {
-        if (importFinished) {
-          window.removeEventListener("click", onWindowClick);
-          modal.remove();
-          resolve({ duplicates, newScripts });
-        }
-      });
-
-      closeBtn.className = "btn close-btn";
-      const buttonContainer = document.createElement("div");
-      buttonContainer.className = "button-group footer-buttons";
-      buttonContainer.append(confirmBtn, closeBtn);
-      content.appendChild(buttonContainer);
-      document.body.appendChild(modal);
-      activateSimpleBar("importModalBody");
-
-      // addEventListener keeps pre-existing window click handlers intact.
-      const onWindowClick = (ev) => {
-        if (importFinished && ev.target === modal) closeViaOutside();
-      };
-      const closeViaOutside = () => {
-        window.removeEventListener("click", onWindowClick);
-        modal.remove();
-        resolve({ duplicates, newScripts });
-      };
-      window.addEventListener("click", onWindowClick);
+    return createImportSelectionModal({
+      duplicates,
+      newItems: newScripts,
+      existing,
+      titleKey: "userscript.import.title",
+      newHeaderKey: "userscript.import.new",
+      newAllKey: "userscript.import.new.all",
+      newSkipKey: "userscript.import.new.skip",
+      emptyLabel: "(no title)",
+      guardSimpleBar: false,
+      resultKey: "newScripts",
+      processImport: this.processImport.bind(this),
     });
   }
 
@@ -3056,95 +2911,6 @@ ${codeIndented}
       await scriptManager.registerAllScripts();
     }
     return results;
-  }
-
-  showResults(container, results) {
-    document.querySelectorAll(".section,.button-group:not(.footer-buttons),.confirm-button").forEach((el) => el.remove());
-    document.querySelector(".modal h2").textContent = i18n.t("common.results");
-    const ul = document.createElement("ul");
-    ul.id = "importResultList";
-
-    results.forEach((r) => {
-      const li = document.createElement("li");
-      li.classList.add(r.status);
-      const status = document.createElement("div");
-      status.textContent = `${i18n.t("userscript.export.status." + r.status)}`;
-      status.classList.add("status-text");
-      const title = document.createElement("div");
-      title.textContent = r.title || "(no title)";
-      title.classList.add("script-title");
-      const domain = document.createElement("div");
-      domain.textContent = ` - ${r.domain || ""}`;
-      domain.classList.add("script-domain");
-
-      li.append(status, title, domain);
-      ul.appendChild(li);
-    });
-    container.appendChild(ul);
-    activateSimpleBar("importResultList");
-  }
-
-  createSelectItem(script, index, prefix, options) {
-    const wrap = document.createElement("div");
-    wrap.className = "import-item";
-
-    const label = document.createElement("span");
-    label.className = "import-item-label";
-    label.textContent = `${script.title || "(no title)"} (${script.domain || "unknown"})`;
-
-    const select = document.createElement("select");
-    select.id = `${prefix}_${index}`;
-    options.forEach(([val, text]) => {
-      const opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = text;
-      select.appendChild(opt);
-    });
-
-    wrap.append(label, select);
-    return wrap;
-  }
-
-  saveUserSelection(list, prefix) {
-    list.forEach((item, i) => {
-      const sel = document.getElementById(`${prefix}_${i}`);
-      if (sel) item.choice = sel.value;
-    });
-  }
-
-  createButton(text, onClick) {
-    const btn = document.createElement("button");
-    btn.textContent = text;
-    btn.className = "btn btn-action";
-    if (onClick) btn.onclick = onClick;
-    return btn;
-  }
-
-  createGroupButtons(groups) {
-    const container = document.createElement("div");
-    container.className = "button-group";
-    groups.forEach(({ text, list, prefix, value }) => {
-      const btn = this.createButton(text, () => {
-        // Update the button's active state
-        container.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-
-        // Apply the selection operation
-        this.applyChoiceToAll(list, prefix, value);
-      });
-
-      container.appendChild(btn);
-    });
-
-    return container;
-  }
-
-  applyChoiceToAll(list, prefix, value) {
-    list.forEach((item, i) => {
-      item.choice = value;
-      const sel = document.getElementById(`${prefix}_${i}`);
-      if (sel) sel.value = value;
-    });
   }
 
   // Export userScript

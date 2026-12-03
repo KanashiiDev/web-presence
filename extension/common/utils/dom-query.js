@@ -306,3 +306,25 @@ function querySelectorDeep(selector, root = document, all = false) {
   if (!found.length && isPartialClassSelector(selector)) found = walk(root, (r) => queryWithPartialClass(selector, r));
   return all ? found : (found[0] ?? null);
 }
+
+// Rendered area of an element, or 0 when it has no box.
+function getRectArea(el) {
+  const r = el?.getBoundingClientRect?.();
+  return r ? r.width * r.height : 0;
+}
+
+// True when an element is not visibly rendered (display/visibility/opacity/zero box/offscreen).
+function isHiddenEl(el) {
+  if (!el) return true;
+
+  const style = window.getComputedStyle(el);
+
+  if (style.display === "none" || style.visibility === "hidden") return true;
+  if (parseFloat(style.opacity) === 0) return true;
+
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 1 || rect.height <= 1) return true;
+  if (rect.bottom < -100 || rect.right < -100) return true;
+
+  return false;
+}

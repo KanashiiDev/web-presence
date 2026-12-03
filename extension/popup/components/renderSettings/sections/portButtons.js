@@ -190,13 +190,7 @@ async function buildPortButtons(container) {
   requestAnimationFrame(() => {
     let previousValue = modeSelect.value;
 
-    const ts = new TomSelect(modeSelect, {
-      controlInput: null,
-      sortField: false,
-      plugins: {
-        auto_width: { isExtension: true, maxWidth: 125 },
-        simplebar: { isExtension: true },
-      },
+    const ts = createTomSelect(modeSelect, {
       async onChange(value) {
         const isWeb = value === "web-only";
 

@@ -20,3 +20,10 @@ const dateFull = (time) =>
     month: "long",
     year: "numeric",
   });
+
+// Zero-padded "YYYY-MM-DD HH:MM:SS" for log and report timestamps.
+const formatLogTimestamp = (ts) => {
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};

@@ -158,42 +158,28 @@ const FilterListController = {
     const searchContainer = document.getElementById("filterSearchContainer");
     if (!searchContainer) return;
 
-    let searchBar = searchContainer.querySelector(".filter-search-bar");
-    if (!searchBar) {
-      searchBar = document.createElement("div");
-      searchBar.className = "filter-search-bar";
+    const built = createSearchBar(searchContainer, "filter.search", svg_paths.closeIconPaths ?? svg_paths.crossIconPaths);
+    if (!built) return;
+    const { input, resetBtn } = built;
 
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "input filter-search-input";
-      input.placeholder = i18n.t("filter.search");
-      input.value = FilterState.ui.searchQuery;
+    input.value = FilterState.ui.searchQuery;
+    resetBtn.style.display = FilterState.ui.searchQuery ? "" : "none";
 
-      const resetBtn = document.createElement("button");
-      resetBtn.className = "filter-search-reset";
-      resetBtn.title = i18n.t("common.reset");
-      resetBtn.style.display = FilterState.ui.searchQuery ? "" : "none";
-      resetBtn.appendChild(createSVG(svg_paths.closeIconPaths ?? svg_paths.crossIconPaths));
+    const debouncedRender = debounce(() => this.render(), 300);
 
-      const debouncedRender = debounce(() => this.render(), 300);
+    FilterEvents.add(input, "input", (e) => {
+      FilterState.ui.searchQuery = e.target.value;
+      resetBtn.style.display = e.target.value ? "" : "none";
+      debouncedRender();
+    });
 
-      FilterEvents.add(input, "input", (e) => {
-        FilterState.ui.searchQuery = e.target.value;
-        resetBtn.style.display = e.target.value ? "" : "none";
-        debouncedRender();
-      });
-
-      FilterEvents.add(resetBtn, "click", (e) => {
-        e.stopPropagation();
-        input.value = "";
-        FilterState.ui.searchQuery = "";
-        resetBtn.style.display = "none";
-        this.render();
-      });
-
-      searchBar.append(input, resetBtn);
-      searchContainer.appendChild(searchBar);
-    }
+    FilterEvents.add(resetBtn, "click", (e) => {
+      e.stopPropagation();
+      input.value = "";
+      FilterState.ui.searchQuery = "";
+      resetBtn.style.display = "none";
+      this.render();
+    });
   },
 
   createFilterItem(filter) {

@@ -36,21 +36,6 @@ const lastfmSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const lastfmCleanName = (value) => (typeof value === "string" ? value.trim() : "");
 
-function dKey(encodedData, salt = "LastFmExtensionKey") {
-  try {
-    const decoded = atob(encodedData);
-    let result = "";
-    const sl = salt.length;
-
-    for (let i = 0; i < decoded.length; i++) {
-      result += String.fromCharCode(decoded.charCodeAt(i) ^ salt.charCodeAt(i % sl) ^ ((i * 31) & 0xff));
-    }
-    return result;
-  } catch (e) {
-    return "";
-  }
-}
-
 // Spaces outgoing requests so parallel callers stay under the limit.
 let lastfmNextSlot = 0;
 async function lastfmWaitForSlot() {

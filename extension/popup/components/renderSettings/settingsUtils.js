@@ -104,16 +104,7 @@ function createSelectRow(labelText, wrapClass, options, currentValue, onChange) 
   }
 
   requestAnimationFrame(() => {
-    const ts = new TomSelect(select, {
-      controlInput: null,
-      sortField: false,
-      plugins: {
-        auto_width: { isExtension: true, maxWidth: 125 },
-        simplebar: {
-          isExtension: true,
-        },
-      },
-
+    createTomSelect(select, {
       onChange(value) {
         onChange({ target: { value } });
       },

@@ -17,6 +17,16 @@ const normalizeHost = (hostOrUrl) => {
   }
 };
 
+// Strip protocol, leading www., and path from a domain string; empty input yields "".
+const cleanDomain = (d) => {
+  if (!d) return "";
+  return d
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .replace(/\/.*$/, "")
+    .trim();
+};
+
 // Extract /pattern/flags from a string representation of a regex
 const regexFromString = (str) => {
   const match = str.match(/^\/(.+)\/([gimsuy]*)$/);
@@ -147,6 +157,12 @@ async function fetchGitHubHead({ owner, repo, branch = "main", token = null, min
   }
 }
 
+// Extracts the "error" field from a non-ok RPC response body, or "unknown".
+async function getRpcErrorDetail(response) {
+  const errorBody = await response.json().catch(() => ({}));
+  return errorBody && typeof errorBody === "object" && errorBody.error ? String(errorBody.error) : "unknown";
+}
+
 // Fetch with timeout
 const fetchWithTimeout = async (url, options = {}, timeout = 5000) => {
   const controller = new AbortController();
@@ -166,3 +182,14 @@ const fetchWithTimeout = async (url, options = {}, timeout = 5000) => {
     throw err;
   }
 };
+
+// POSTs a JSON body to the local server and returns the fetchWithTimeout response.
+function serverPost(path, body, { signal } = {}) {
+  const options = {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  if (signal) options.signal = signal;
+  return fetchWithTimeout(`http://localhost:${state.serverPort}${path}`, options, CONFIG.requestTimeout);
+}
