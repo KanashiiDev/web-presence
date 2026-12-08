@@ -386,17 +386,20 @@ class GitHubContributeService {
       .trim()
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-zA-Z0-9]+/g, " ")
+      .normalize("NFC")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
       .trim()
       .split(/\s+/)
       .map((word, index) => {
         const isAllUpper = word === word.toUpperCase() && word !== word.toLowerCase();
 
         if (index === 0) {
-          return isAllUpper ? word.toLowerCase() : word.charAt(0).toLowerCase() + word.slice(1);
+          const first = Array.from(word)[0] ?? "";
+          return isAllUpper ? word.toLowerCase() : first.toLowerCase() + word.slice(first.length);
         } else {
           const normalized = isAllUpper ? word.toLowerCase() : word;
-          return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+          const first = Array.from(normalized)[0] ?? "";
+          return first.toUpperCase() + normalized.slice(first.length);
         }
       })
       .join("");
@@ -435,8 +438,19 @@ class GitHubContributeService {
    * activities/<LETTER>/<scriptId>.js
    */
   getFilePath(script) {
+    if (script?.storeFilePath) return script.storeFilePath;
     const letter = this.getScriptLetterFolder(script.title);
-    const fileName = this.toCamelCase(script.title);
+    const plainFileName = this.toCamelCase(script.title);
+    const fileName =
+      script.encryptActivityInfo && plainFileName
+        ? (() => {
+            const stored = script.wpEncryption?.cipher?.fileName;
+            if (stored && wpIsEncoded(stored) && wpDecodeText(stored) === plainFileName) return stored;
+            const encoded = wpEncodeField(plainFileName, script.domain, "f");
+            if (script.wpEncryption) script.wpEncryption.cipher = { ...script.wpEncryption.cipher, fileName: encoded };
+            return encoded;
+          })()
+        : plainFileName;
 
     return `${GITHUB_CONTRIBUTE.ACTIVITIES_DIR}/${letter}/${fileName}.js`;
   }

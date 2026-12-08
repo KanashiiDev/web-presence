@@ -1359,6 +1359,7 @@ const init = async () => {
   await scriptManager.registerAllScripts();
 
   logInfo("[background:init]: Scripts registered, setting up store");
+  await storeService.firstTimeSetup();
   await storeService.setupUpdateAlarm();
   await storeService.checkRepoUpdates();
   await teSetupTranslationLocalesAlarm();

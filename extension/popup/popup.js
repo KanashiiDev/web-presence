@@ -573,6 +573,10 @@ domLoadedListener = async () => {
   document.body.appendChild(loadingOverlay);
 
   try {
+    // Set Theme
+    await applyThemeSettings();
+
+    // i18n
     await i18n.load("extension");
 
     applyTsPlugins();
@@ -584,9 +588,6 @@ domLoadedListener = async () => {
     const { webOnlyMode: storedWebMode } = await browser.storage.local.get("webOnlyMode");
     const currentConnectionMode = storedWebMode === true ? "web-only" : "default";
     document.body.dataset.connectionMode = currentConnectionMode;
-
-    // Set Theme
-    await applyThemeSettings();
 
     // Initial Setup
     const setup = await browser.storage.local.get("initialSetupDone");

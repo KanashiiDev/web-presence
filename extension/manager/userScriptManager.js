@@ -314,6 +314,12 @@ class UserScriptUI {
       },
     });
 
+    this.watchAutoDetectTom = new TomSelect(document.querySelector("#inWatchAutoDetect"), {
+      create: false,
+      allowEmptyOption: false,
+      controlInput: null,
+    });
+
     initApplyAttrs();
     initStorageListener();
 
@@ -1375,7 +1381,7 @@ class UserScriptUI {
     document.getElementById("inDomain").value = Array.isArray(script?.domain) ? script.domain.join(", ") : script?.domain || "";
     document.getElementById("inHomepage").value = script?.homepage || "";
     this.inModeTom.setValue(script?.mode || "listen");
-    document.getElementById("inWatchAutoDetect").value = script?.watchAutoDetect || "disable";
+    this.watchAutoDetectTom.setValue(script?.watchAutoDetect || "disable");
     const rawCategory = script?.category ?? "";
     const categoryItems = Array.isArray(rawCategory) ? rawCategory : splitAndTrim(rawCategory);
 
@@ -1384,6 +1390,7 @@ class UserScriptUI {
     document.getElementById("inTags").value = Array.isArray(script?.tags) ? script.tags.join(", ") : script?.tags || "";
     this.updateWatchAutoDetectVisibility();
     document.getElementById("inDebug").checked = script?.debug || false;
+    document.getElementById("inEncryptActivityInfo").checked = script?.encryptActivityInfo || false;
 
     const iframeSelectorsContainer = document.getElementById("iframeSelectorsContainer");
     const iframeSelectorsContainerHeader = document.getElementById("jsonCodeHeader");
@@ -1465,8 +1472,9 @@ class UserScriptUI {
       domain: document.getElementById("inDomain").value,
       homepage: document.getElementById("inHomepage").value.trim(),
       urlPatterns: document.getElementById("inUrlPatterns").value,
-      watchAutoDetect: document.getElementById("inWatchAutoDetect").value.trim(),
+      watchAutoDetect: this.watchAutoDetectTom ? this.watchAutoDetectTom.getValue() : "",
       debug: document.getElementById("inDebug").checked,
+      encryptActivityInfo: document.getElementById("inEncryptActivityInfo").checked,
       versionMajor: document.getElementById("inVersionMajor").value,
       versionMinor: document.getElementById("inVersionMinor").value,
       versionPatch: document.getElementById("inVersionPatch").value,
@@ -2376,7 +2384,7 @@ class UserScriptUI {
       runAt: "document_idle",
       code: this.codeEditor.getValue(),
       mode: this.inModeTom.getValue(),
-      watchAutoDetect: document.getElementById("inWatchAutoDetect").value.trim(),
+      watchAutoDetect: this.watchAutoDetectTom.getValue(),
       iframeSelectors,
       category: (() => {
         const vals = this.categorySelect.getValue();
@@ -2386,6 +2394,7 @@ class UserScriptUI {
       })(),
       tags: splitAndTrim(document.getElementById("inTags").value),
       debug: document.getElementById("inDebug").checked,
+      encryptActivityInfo: document.getElementById("inEncryptActivityInfo").checked,
       settings: extractSettingsFromCode(this.codeEditor.getValue()),
     };
 
@@ -2422,6 +2431,9 @@ class UserScriptUI {
       // on GitHub contribute (githubContributeService) and lost on repo updates
       script._localEdited = true;
     }
+
+    // Keep the recorded ciphertext so re-exporting unchanged data reuses it.
+    if (originalScript?.wpEncryption) script.wpEncryption = JSON.parse(JSON.stringify(originalScript.wpEncryption));
 
     // Validation
     if (!script.title) {
@@ -2592,12 +2604,63 @@ class UserScriptUI {
   exportToRegisterParser(scripts) {
     return scripts
       .map((script) => {
-        const codeIndented = script.code
+        const domains = [script.domain].flat().filter(Boolean);
+        const hidden = !!script.encryptActivityInfo;
+        const primaryDomain = domains[0] || "";
+        const initial = wpDomainInitial(primaryDomain);
+        const cipher = script.wpEncryption?.cipher || {};
+        const reuseCipher = (stored, plain, tag) => {
+          if (stored && wpIsEncoded(stored) && wpDecodeText(stored) === String(plain ?? "") && wpEncodedInitial(stored) === initial) return stored;
+          return wpEncodeField(plain, primaryDomain, tag);
+        };
+        const plainDescription = resolveScriptDescription(script);
+        const exportId = hidden
+          ? cipher.id && wpIsEncoded(cipher.id) && wpDecodeText(cipher.id) === String(script.id ?? "")
+            ? cipher.id
+            : wpEncodeField(script.id, primaryDomain, "i")
+          : script.id;
+        const exportDomains = hidden
+          ? domains.map((domain, index) => reuseCipher(Array.isArray(cipher.domain) ? cipher.domain[index] : cipher.domain, domain, "d"))
+          : domains;
+        const exportTitle = hidden ? reuseCipher(cipher.title, script.title, "t") : script.title;
+        const exportDescription = hidden ? reuseCipher(cipher.description, plainDescription, "c") : plainDescription;
+        const exportHomepage = hidden && script.homepage ? reuseCipher(cipher.homepage, script.homepage, "h") : script.homepage;
+        let code = script.code;
+        let localesValue = script.locales && typeof script.locales === "object" ? script.locales : null;
+        let localeValues = [];
+        if (hidden) {
+          if (localesValue) {
+            const encodedLocales = wpEncodeLocales(localesValue, primaryDomain, script.title, cipher.locales || []);
+            localesValue = encodedLocales.locales;
+            localeValues = encodedLocales.values;
+          }
+          const encoded = wpEncodeLiterals(code, primaryDomain, script.title, cipher.literals || []);
+          code = encoded.code;
+          const residual = wpFindResidualNames(code, primaryDomain, script.title);
+          if (residual.length)
+            this.showMessage(
+              localeText("userscript.editor.activityInfoEncryption.residual", "Encrypted activity info: name text remains at line(s): {lines}.", {
+                lines: residual.map((finding) => finding.line).join(", "),
+              }),
+              "info",
+            );
+          const encryption = script.wpEncryption || (script.wpEncryption = { v: 1 });
+          encryption.cipher = {
+            ...cipher,
+            id: exportId,
+            domain: exportDomains,
+            title: exportTitle,
+            description: exportDescription,
+            homepage: exportHomepage,
+            literals: encoded.literals,
+            locales: localeValues,
+          };
+        }
+        const codeIndented = code
           .split("\n")
           .map((line) => (line ? "    " + line : ""))
           .join("\n");
-        const domains = [script.domain].flat().filter(Boolean);
-        const domainStr = domains.length === 1 ? this._jsString(domains[0]) : `[${domains.map((d) => this._jsString(d)).join(", ")}]`;
+        const domainStr = exportDomains.length === 1 ? this._jsString(exportDomains[0]) : `[${exportDomains.map((d) => this._jsString(d)).join(", ")}]`;
         const urlPatterns = (script.urlPatterns || []).map((p) => (p.startsWith("/") ? p : `/${p}/`)).join(", ");
         const authors = Array.isArray(script.authors)
           ? script.authors
@@ -2618,8 +2681,7 @@ class UserScriptUI {
         const authorsStr = authors.length ? `\n  authors: [${authors.map((a) => this._jsString(a)).join(", ")}],` : "";
         const authorsLinksStr = authorsLinks.length ? `\n  authorsLinks: [${authorsLinks.map((a) => this._jsString(a)).join(", ")}],` : "";
         const iframeSelectorsStr = script.iframeSelectors ? `\n  iframeSelectors: ${JSON.stringify(script.iframeSelectors, null, 2).split("\n").join("\n  ")},` : "";
-        const locales = script.locales && typeof script.locales === "object" ? script.locales : null;
-        const localesStr = locales && Object.keys(locales).length ? `\n  locales: ${JSON.stringify(locales, null, 2).split("\n").join("\n  ")},` : "";
+        const localesStr = localesValue && Object.keys(localesValue).length ? `\n  locales: ${JSON.stringify(localesValue, null, 2).split("\n").join("\n  ")},` : "";
         const tags = Array.isArray(script.tags)
           ? script.tags
           : script.tags
@@ -2638,14 +2700,14 @@ class UserScriptUI {
                 .filter(Boolean)
             : [];
         const categoryStr = category.length ? `\n  category: [${category.map((c) => this._jsString(c)).join(", ")}],` : "";
-        const homepageStr = script.homepage ? `\n  homepage: ${this._jsString(script.homepage)},` : "";
+        const homepageStr = exportHomepage ? `\n  homepage: ${this._jsString(exportHomepage)},` : "";
 
         return `registerParser({
-  id: ${this._jsString(script.id)},
+  id: ${this._jsString(exportId)},
   domain: ${domainStr},${authorsStr}${authorsLinksStr}
-  title: ${this._jsString(script.title)},
+  title: ${this._jsString(exportTitle)},
   version: ${this._jsString(script.version || "1.0.0")},
-  description: ${this._jsString(resolveScriptDescription(script))},
+  description: ${this._jsString(exportDescription)},
   lastUpdated: ${this._jsString(script.lastUpdated || "")},
   mode: ${this._jsString(script.mode || "listen")},
   watchAutoDetect: ${this._jsString(script.watchAutoDetect || "disable")},${homepageStr}${categoryStr}${tagsStr}
@@ -2819,7 +2881,7 @@ ${codeIndented}
         authorsLinks = [];
       }
 
-      scripts.push({
+      const parsedScript = {
         title: extractStr("title"),
         description: extractStr("description"),
         domain,
@@ -2838,7 +2900,38 @@ ${codeIndented}
         lastUpdated: extractStr("lastUpdated"),
         runAt: "document_idle",
         registered: false,
-      });
+      };
+
+      const encryptedLiterals = wpFindEncryptedLiterals(parsedScript.code);
+      const encryptedLocales = wpFindEncryptedLocaleValues(parsedScript.locales);
+      if (
+        [parsedScript.id, parsedScript.title, parsedScript.description, parsedScript.homepage].some(wpIsEncoded) ||
+        encryptedLiterals.length ||
+        encryptedLocales.length
+      ) {
+        parsedScript.wpEncryption = {
+          v: 1,
+          cipher: {
+            id: parsedScript.id,
+            domain: [parsedScript.domain].flat().filter(Boolean),
+            title: parsedScript.title,
+            description: parsedScript.description,
+            homepage: parsedScript.homepage,
+            literals: encryptedLiterals,
+            locales: encryptedLocales,
+          },
+        };
+        parsedScript.id = wpDecodeField(parsedScript.id);
+        parsedScript.domain = Array.isArray(parsedScript.domain) ? parsedScript.domain.map((entry) => wpDecodeField(entry)) : wpDecodeField(parsedScript.domain);
+        parsedScript.title = wpDecodeField(parsedScript.title);
+        parsedScript.description = wpDecodeField(parsedScript.description);
+        parsedScript.homepage = wpDecodeField(parsedScript.homepage);
+        parsedScript.code = wpDecodeLiterals(parsedScript.code);
+        if (parsedScript.locales) parsedScript.locales = wpDecodeLocales(parsedScript.locales);
+        parsedScript.encryptActivityInfo = true;
+      }
+
+      scripts.push(parsedScript);
     }
 
     return scripts;

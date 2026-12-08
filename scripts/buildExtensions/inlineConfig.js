@@ -51,6 +51,9 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
     "newDotRecordInstall",
   ]);
 
+  // Activity Encryption
+  inlineUtilsFunctions("background.js", "common/utils/activityCrypto.js", [], "start");
+
   // Main Utils
   inlineUtilsFunctions("main.js", "common/utils/colors.js", [], "start");
   inlineUtilsFunctions("main.js", "common/utils.js", ["debounce", "applyThemeSettings"]);

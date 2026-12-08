@@ -1179,11 +1179,19 @@ window.addEventListener("message", async (event) => {
     handleUserScriptLogMessage(msg);
     return;
   } else if (msg?.type === "USER_SCRIPT_PAUSED_REQUEST") {
-    const reply = (paused) => window.postMessage({ type: "USER_SCRIPT_PAUSED_RESPONSE", requestId: msg.requestId, paused }, "*");
-    browser.storage.local
-      .get("rpcPaused")
-      .then((res) => reply(res.rpcPaused === true))
-      .catch(() => reply(false));
+    const reply = (paused, match) => window.postMessage({ type: "USER_SCRIPT_PAUSED_RESPONSE", requestId: msg.requestId, paused, match }, "*");
+    Promise.all([
+      browser.storage.local
+        .get("rpcPaused")
+        .then((res) => res.rpcPaused === true)
+        .catch(() => false),
+      browser.runtime
+        .sendMessage({ type: "IS_HOSTNAME_MATCH" })
+        .then((res) => res?.ok === true && res?.match !== false)
+        .catch(() => false),
+    ])
+      .then(([paused, match]) => reply(paused, match))
+      .catch(() => reply(false, false));
     return;
   } else if (msg?.type === "USER_SCRIPT_IFRAME_DATA_REQUEST") {
     const { requestId, id, iframeSelectors } = msg;

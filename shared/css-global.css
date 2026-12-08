@@ -653,11 +653,10 @@ html.setup-dialog-open #mainFooterButtons {
   flex: 1;
 }
 
-.tutorial-button.skip {
+.tutorial-button.secondary {
   background: var(--foreground-color-100);
 }
-
-.tutorial-button.skip:hover {
+.tutorial-button.secondary:hover {
   background: var(--foreground-color-200);
 }
 

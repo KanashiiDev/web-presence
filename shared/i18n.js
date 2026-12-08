@@ -84,12 +84,10 @@
     if (typeof document === "undefined") return;
     if (localeGateOverlay?.isConnected) return;
     const overlay = document.createElement("div");
+    overlay.className = "locale-gate-overlay";
     overlay.setAttribute("role", "status");
     overlay.setAttribute("aria-live", "polite");
-    overlay.style.cssText =
-      "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.55);color:#fff;font:14px/1.4 sans-serif;text-align:center;";
     const box = document.createElement("div");
-    box.style.cssText = "max-width:280px;padding:16px 20px;border-radius:10px;background:#1e1e22;box-shadow:0 8px 30px rgba(0,0,0,.4);";
     box.textContent = LOCALE_GATE_TEXT;
     overlay.appendChild(box);
     (document.body || document.documentElement).appendChild(overlay);

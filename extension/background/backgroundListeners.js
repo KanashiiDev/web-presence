@@ -441,6 +441,41 @@ const handleStoreCheckRepoUpdates = async (req) => {
   }
 };
 
+const decryptStoreScript = (scriptObj) => {
+  if (!scriptObj) return scriptObj;
+  const encodedLiterals = wpFindEncryptedLiterals(scriptObj.code);
+  const encodedLocales = wpFindEncryptedLocaleValues(scriptObj.locales);
+  const domains = [scriptObj.domain].flat().filter(Boolean);
+  const hasEncodedField =
+    [scriptObj.id, scriptObj.title, scriptObj.description, scriptObj.homepage].some(wpIsEncoded) ||
+    domains.some(wpIsEncoded) ||
+    encodedLiterals.length > 0 ||
+    encodedLocales.length > 0;
+  if (!hasEncodedField) return scriptObj;
+
+  scriptObj.wpEncryption = {
+    v: 1,
+    cipher: {
+      id: scriptObj.id,
+      domain: domains,
+      title: scriptObj.title,
+      description: scriptObj.description,
+      homepage: scriptObj.homepage,
+      literals: encodedLiterals,
+      locales: encodedLocales,
+    },
+  };
+  scriptObj.id = wpDecodeField(scriptObj.id);
+  scriptObj.domain = Array.isArray(scriptObj.domain) ? scriptObj.domain.map((entry) => wpDecodeField(entry)) : wpDecodeField(scriptObj.domain);
+  scriptObj.title = wpDecodeField(scriptObj.title);
+  scriptObj.description = wpDecodeField(scriptObj.description);
+  scriptObj.homepage = wpDecodeField(scriptObj.homepage);
+  scriptObj.code = wpDecodeLiterals(scriptObj.code);
+  if (scriptObj.locales) scriptObj.locales = wpDecodeLocales(scriptObj.locales);
+  scriptObj.encryptActivityInfo = true;
+  return scriptObj;
+};
+
 /**
  * Installs a script from the Store.
  * req.repoId    → repo
@@ -455,7 +490,7 @@ const handleStoreInstallScript = async (req) => {
 
     if (result.ok && result.scriptObj) {
       const saveResult = await handleSaveUserScript({
-        script: result.scriptObj,
+        script: decryptStoreScript(result.scriptObj),
         previousId: null,
       });
       if (saveResult.ok) {
@@ -479,7 +514,7 @@ const handleStoreUpdateScript = async (req) => {
 
     if (result.ok && result.scriptObj) {
       const saveResult = await handleSaveUserScript({
-        script: result.scriptObj,
+        script: decryptStoreScript(result.scriptObj),
         previousId: result.previousId,
       });
       if (saveResult.ok) {
@@ -557,7 +592,7 @@ const handleStoreRemoveScript = async (req) => {
 
   try {
     const scriptsList = await scriptManager.storage.getScripts();
-    const scriptToDelete = scriptsList.find((s) => (s.id ?? s.storeScriptId) === req.scriptId);
+    const scriptToDelete = scriptsList.find((s) => s.id === req.scriptId || s.storeScriptId === req.scriptId);
 
     if (!scriptToDelete) {
       return { ok: false, error: "Script not found" };
@@ -1321,8 +1356,14 @@ const setupListeners = () => {
       }
 
       if (req.type === "INJECT_BRIDGE") {
-        browser.scripting.executeScript({
-          target: { tabId: sender.tab.id },
+        const tabId = sender.tab?.id;
+        const tabUrl = sender.tab?.url;
+        if (!Number.isInteger(tabId) || !tabUrl || /^(chrome|about|chrome-extension|moz-extension):/i.test(tabUrl)) {
+          logInfo("[background:INJECT_BRIDGE]: Skipping injection for unsupported tab", { tabId, tabUrl });
+          return true;
+        }
+        const injection = browser.scripting.executeScript({
+          target: { tabId },
           func: (webPort, isExtensionOnlyMode) => {
             if (window._RPC_BRIDGE_LOADED_) return;
             window._RPC_BRIDGE_LOADED_ = true;
@@ -1790,6 +1831,7 @@ const setupListeners = () => {
           args: [state.discordWebPort, state.webOnlyMode],
           world: "MAIN",
         });
+        injection.catch((err) => logError("[background:INJECT_BRIDGE]: Injection failed:", err.message, { tabId, tabUrl }));
       }
 
       if (req.type === "GET_TAB_ID") {

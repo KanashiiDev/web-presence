@@ -37,20 +37,23 @@ async function createTutorial({ steps, storageKey, dialogWidth, onStart, onEnd }
     const actions = document.createElement("div");
     actions.className = "tutorial-actions";
 
+    const backBtn = document.createElement("button");
+    backBtn.className = "tutorial-button back secondary";
+
     const nextBtn = document.createElement("button");
     nextBtn.className = "tutorial-button next";
 
     const skipBtn = document.createElement("button");
-    skipBtn.className = "tutorial-button skip";
+    skipBtn.className = "tutorial-button skip secondary";
 
-    actions.append(nextBtn, skipBtn);
+    actions.append(backBtn, nextBtn, skipBtn);
     dialog.append(header, text, actions);
     document.body.append(overlay, dialog);
 
-    return { overlay, dialog, header, text, nextBtn, skipBtn };
+    return { overlay, dialog, header, text, backBtn, nextBtn, skipBtn };
   }
 
-  const { overlay, dialog, header, text, nextBtn, skipBtn } = buildTooltip();
+  const { overlay, dialog, header, text, backBtn, nextBtn, skipBtn } = buildTooltip();
   let currentStep = 0;
 
   // Swap a CSS class across a live NodeList > new target set, avoids repeated querySelectorAll
@@ -114,7 +117,10 @@ async function createTutorial({ steps, storageKey, dialogWidth, onStart, onEnd }
     text.textContent = step.text;
     nextBtn.textContent = i18n.t(isLastStep ? "tutorial.finish" : "button.next");
     skipBtn.textContent = i18n.t("button.skip");
+    backBtn.textContent = i18n.t("button.back");
     nextBtn.classList.toggle("finish", isLastStep);
+    // Back button only shown after first step
+    backBtn.style.display = index === 0 ? "none" : "";
     // Skip button only shown on first step
     skipBtn.style.display = index === 0 && !isLastStep ? "" : "none";
 
@@ -139,6 +145,18 @@ async function createTutorial({ steps, storageKey, dialogWidth, onStart, onEnd }
   // Attach listeners once; AbortController lets us clean up on end
   const ac = new AbortController();
   const { signal } = ac;
+
+  backBtn.addEventListener(
+    "click",
+    (e) => {
+      e.stopPropagation();
+      if (currentStep > 0) {
+        currentStep--;
+        showStep(currentStep);
+      }
+    },
+    { signal },
+  );
 
   nextBtn.addEventListener(
     "click",
@@ -589,7 +607,8 @@ function createSkeletonScriptItem() {
   skeletonLi.appendChild(scriptActions);
 
   // Adding to the DOM
-  ul.appendChild(skeletonLi);
+  const host = ul.querySelector(".simplebar-content") || ul;
+  host.appendChild(skeletonLi);
 
   return skeletonLi;
 }

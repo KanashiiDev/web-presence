@@ -45,6 +45,19 @@ const getInstalledScripts = async () => {
   return result.userScriptsList ?? [];
 };
 
+// Repo metadata stays encoded for identity matching; only visible text is decoded.
+const displayDecryptMeta = (meta) => {
+  if (!meta) return meta;
+  const values = [meta.title, meta.description, ...(Array.isArray(meta.domain) ? meta.domain : [meta.domain]).filter(Boolean)];
+  if (!values.some(wpIsEncoded)) return meta;
+  return {
+    ...meta,
+    title: wpDecodeField(meta.title),
+    description: wpDecodeField(meta.description),
+    domain: Array.isArray(meta.domain) ? meta.domain.map((entry) => wpDecodeField(entry)) : wpDecodeField(meta.domain),
+  };
+};
+
 // Status Bar
 let statusTimer = null;
 
@@ -94,6 +107,7 @@ const init = async () => {
   // Initial Setup
   const setup = await browser.storage.local.get("initialSetupDone");
   if (!setup.initialSetupDone) {
+    removeLoadingOverlay();
     await showInitialSetupDialog(1);
   }
 
@@ -101,7 +115,10 @@ const init = async () => {
   const hasPermission = await browser.permissions.contains({
     origins: ["*://*/*"],
   });
-  if (!hasPermission) await showHostPermissionDialog(1);
+  if (!hasPermission) {
+    removeLoadingOverlay();
+    await showHostPermissionDialog(1);
+  }
 
   try {
     const { appearanceSettings = {} } = await browser.storage.local.get("appearanceSettings");
@@ -370,7 +387,11 @@ const recomputePendingUpdates = () => {
   for (const repo of state.repos) {
     for (const meta of repo.scripts ?? []) {
       const sid = meta.id ?? generateScriptId(meta);
-      const local = installedMap.get(sid);
+      let local = installedMap.get(sid);
+      // Try decoded id for pre-encryption installed scripts
+      if (!local && typeof sid === "string" && wpIsEncoded(sid)) {
+        local = installedMap.get(wpDecodeField(sid));
+      }
       if (local?.version && isNewerVersion(meta.version, local.version)) {
         state.pendingUpdates.push({ repoId: repo.id, scriptMeta: meta });
       }
@@ -642,7 +663,8 @@ const handleScriptAction = async (btn, action) => {
   btn.replaceChildren(iconSVG("spinnerIconPaths", 13));
 
   const isInstall = action === "install";
-  showStatus(i18n.t(isInstall ? "library.status.installing" : "library.status.updating", { name: scriptMeta.title ?? "Script" }), true, 0);
+  const visibleMeta = displayDecryptMeta(scriptMeta);
+  showStatus(i18n.t(isInstall ? "library.status.installing" : "library.status.updating", { name: visibleMeta.title ?? "Script" }), true, 0);
 
   let fn = isInstall ? () => installScript(repoId, scriptMeta) : () => updateScript(repoId, scriptMeta);
   let result = await fn().catch((err) => ({ ok: false, error: err.message }));
@@ -650,7 +672,7 @@ const handleScriptAction = async (btn, action) => {
   // Remote code registering in the MAIN world requires explicit confirmation.
   if (result?.requiresMainConfirmation) {
     const confirmed = await showConfirm("", {
-      heading: `${i18n.t("library.confirm.mainWorld")}\n[${scriptMeta.title ?? ""}]`,
+      heading: `${i18n.t("library.confirm.mainWorld")}\n[${visibleMeta.title ?? ""}]`,
       body: "",
       type: "tip",
       labelOk: i18n.t("common.ok"),
@@ -673,7 +695,7 @@ const handleScriptAction = async (btn, action) => {
     return;
   }
 
-  showStatus(i18n.t(isInstall ? "library.status.installed" : "library.status.updated", { name: scriptMeta.title }), false, 3000);
+  showStatus(i18n.t(isInstall ? "library.status.installed" : "library.status.updated", { name: visibleMeta.title }), false, 3000);
 
   state.installed = await getInstalledScripts();
   recomputePendingUpdates();
@@ -1132,9 +1154,10 @@ const applyFiltersInPlace = (block, resetPage = false) => {
 
     let matchSearch = true;
     if (search) {
-      const domain = Array.isArray(meta.domain) ? meta.domain.join(" ") : (meta.domain ?? "");
+      const visible = displayDecryptMeta(meta);
+      const domain = Array.isArray(visible.domain) ? visible.domain.join(" ") : (visible.domain ?? "");
       const asText = (v) => (typeof v === "string" ? v : "");
-      const haystack = [asText(meta.title), domain, asText(meta.description), (meta.tags ?? []).join(" ")].map((s) => s.toLowerCase());
+      const haystack = [asText(visible.title), domain, asText(visible.description), (meta.tags ?? []).join(" ")].map((s) => s.toLowerCase());
       matchSearch = haystack.some((s) => s.includes(search));
     }
 
@@ -1321,6 +1344,7 @@ const getReportBrowserInfo = () => {
 };
 
 const extractReportHostname = (meta) => {
+  meta = displayDecryptMeta(meta);
   if (!meta?.domain) return null;
   const d = Array.isArray(meta.domain) ? meta.domain[0] : meta.domain;
   if (typeof d !== "string") return null;
@@ -1335,6 +1359,7 @@ const extractReportHostname = (meta) => {
 };
 
 const getScriptLogTokens = (meta, sid) => {
+  meta = displayDecryptMeta(meta);
   const tokens = new Set();
   const add = (value) => {
     if (typeof value !== "string") return;
@@ -1585,6 +1610,7 @@ const fillGitHubIssueBody = async (tabId, issueBody) => {
 
 // build the install/update/remove action buttons for a script row
 const buildScriptActionButtons = (actionsEl, row, meta, sid, repoId, local, hasUpdate) => {
+  meta = displayDecryptMeta(meta);
   const localId = local?.id ?? sid;
   actionsEl.replaceChildren();
 
@@ -1663,6 +1689,7 @@ const buildScriptActionButtons = (actionsEl, row, meta, sid, repoId, local, hasU
 
 // Update a script row in place based on the new metadata
 const updateScriptRowInPlace = (row, meta, repoId, installedMap) => {
+  meta = displayDecryptMeta(meta);
   const sid = meta.id ?? generateScriptId(meta);
   const local = findLocal(installedMap, sid, meta);
   const hasUpdate = local?.version && isNewerVersion(meta.version, local.version);
@@ -1717,6 +1744,11 @@ const findLocal = (installedMap, sid, meta) => {
   for (const [, script] of installedMap) {
     if (script.storeScriptId === sid) return script;
   }
+  // Try decoded id — covers pre-encryption installed scripts that have no storeScriptId
+  if (typeof sid === "string" && wpIsEncoded(sid)) {
+    const decoded = wpDecodeField(sid);
+    if (installedMap.has(decoded)) return installedMap.get(decoded);
+  }
   if (meta.file) {
     for (const [, script] of installedMap) {
       if (script.storeFilePath === meta.file) return script;
@@ -1726,6 +1758,7 @@ const findLocal = (installedMap, sid, meta) => {
 };
 
 const renderScriptRow = (meta, repoId, installedMap) => {
+  meta = displayDecryptMeta(meta);
   const sid = meta.id ?? generateScriptId(meta);
   const local = findLocal(installedMap, sid, meta);
   const hasUpdate = local?.version && isNewerVersion(meta.version, local.version);

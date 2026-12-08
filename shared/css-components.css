@@ -585,6 +585,28 @@ button:focus-visible,
   border-color: var(--accent-color-border-bright);
 }
 
+.locale-gate-overlay {
+  position: fixed;
+  inset: 0px;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--text-color-primary);
+  font-size: 14px;
+  text-align: center;
+}
+
+.locale-gate-overlay div {
+  max-width: 280px;
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: var(--foreground-color-200);
+  box-shadow: var(--shadow-color) 0px 8px 30px;
+}
+
 /* Modal - overlay + content container for dialogs */
 .modal {
   display: flex;

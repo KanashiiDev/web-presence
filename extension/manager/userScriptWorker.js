@@ -262,14 +262,17 @@ class UserScriptManager {
       // ---------- State ----------
       const trackState = {};
       const __INTERVAL_DELAY = 4000;
+      const __STATE_FALLBACK_MS = 11100;
       // Session nonce: lets mainParser.js tell registered scripts from page-forged postMessages.
       const __nonce = ${q(nonce)};
       const __userScriptUsedSettings = [];
       let __clearCalled = false;
       let __dryRun = false;
-      // Polling stops while Discord updates are paused.
+      // State is checked every interval; track data is sent only while both flags allow it.
       let __rpcPaused = false;
+      let __hostMatch = true;
       let __pauseVersion = 0;
+      let __lastStateAt = Date.now();
       let __pollTimer = null;
       let __loopRunning = false;
       // Persistent state shared between initCode (hooks) and the polling code.
@@ -342,31 +345,43 @@ class UserScriptManager {
       function __applyPauseState(paused) {
         if (__rpcPaused === paused) return;
         __rpcPaused = paused;
-        if (paused) {
-          if (__pollTimer) {
-            clearTimeout(__pollTimer);
-            __pollTimer = null;
-          }
-          __userScriptLogOnce("info", "rpc.paused", "RPC paused, polling stopped", 30000);
-        } else {
-          __scheduleLoop(0);
-        }
+        __pauseVersion += 1;
+        if (paused) __userScriptLogOnce("info", "rpc.paused", "RPC paused, track data stopped", 30000);
+      }
+
+      function __applyHostMatchState(match) {
+        if (__hostMatch === match) return;
+        __hostMatch = match;
+        __pauseVersion += 1;
+        if (!match) __userScriptLogOnce("info", "host.unmatched", "Hostname mismatch, track data stopped", 30000);
+      }
+
+      function __markStateMessage() {
+        __lastStateAt = Date.now();
+      }
+
+      // An explicit RPC pause is kept; only the derived host state recovers from silence.
+      function __applyStateFallback() {
+        if (__hostMatch || Date.now() - __lastStateAt < __STATE_FALLBACK_MS) return;
+        __hostMatch = true;
+        __pauseVersion += 1;
+        __userScriptLogOnce("warn", "state.fallback", "No tracking state response, resuming track data", 30000);
       }
 
       function __handlePauseMessage(event) {
         if (event.source !== window) return;
         const msg = event.data;
         if (!msg || msg.type !== "USER_SCRIPT_RPC_PAUSED" || typeof msg.paused !== "boolean") return;
-        __pauseVersion += 1;
+        __markStateMessage();
         __applyPauseState(msg.paused);
       }
 
-      function __requestPauseState() {
+      function __requestTrackingState() {
         const versionAtRequest = __pauseVersion;
         return __requestResponse(
           {
             type: "USER_SCRIPT_PAUSED_REQUEST",
-            requestId: "pause_" + Date.now() + "_" + Math.random(),
+            requestId: "state_" + Date.now() + "_" + Math.random(),
             nonce: __nonce,
             id: ${idLiteral},
           },
@@ -375,8 +390,11 @@ class UserScriptManager {
           (resolve) => resolve(null)
         )
           .then((msg) => {
+            if (msg && (typeof msg.paused === "boolean" || typeof msg.match === "boolean")) __markStateMessage();
             if (__pauseVersion !== versionAtRequest) return;
             if (msg && typeof msg.paused === "boolean") __applyPauseState(msg.paused);
+            if (msg && typeof msg.match === "boolean") __applyHostMatchState(msg.match);
+            __applyStateFallback();
           })
           .catch(() => {});
       }
@@ -910,15 +928,17 @@ class UserScriptManager {
       }
 
       async function loop() {
-        if (__rpcPaused || __loopRunning) return;
+        if (__loopRunning) return;
         __loopRunning = true;
         try {
-          await updateTrackData();
+          __applyStateFallback();
+          await __requestTrackingState();
+          if (!__rpcPaused && __hostMatch) await updateTrackData();
         } catch (err) {
           __userScriptLogOnce("error", "loop.error", err && err.message ? String(err.message).slice(0, 300) : "loop error", 5000, { error: err });
         } finally {
           __loopRunning = false;
-          if (!__rpcPaused) __scheduleLoop(__INTERVAL_DELAY);
+          __scheduleLoop(__INTERVAL_DELAY);
         }
       }
 
@@ -942,8 +962,8 @@ class UserScriptManager {
         }
 
         await waitForParserReady();
-        __requestPauseState();
-        if (!__rpcPaused) __scheduleLoop(0);
+        await __requestTrackingState();
+        __scheduleLoop(0);
       }
 
       startScriptExecution();

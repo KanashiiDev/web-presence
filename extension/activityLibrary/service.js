@@ -400,7 +400,11 @@ class GitHubStoreService {
 
       // Compare with installed in any case
       const installed = await this._getInstalledScripts();
-      const installedMap = new Map(installed.map((s) => [s.id ?? s.storeScriptId, s]));
+      const installedMap = new Map();
+      for (const script of installed) {
+        if (script.id) installedMap.set(script.id, script);
+        if (script.storeScriptId) installedMap.set(script.storeScriptId, script);
+      }
 
       // Legacy-installed (pre-namespaced ids) scripts match via persisted repoId + file.
       const byStoreFilePath = new Map(installed.filter((s) => s.storeRepoId === repoId && s.storeFilePath).map((s) => [s.storeFilePath, s]));
@@ -428,9 +432,12 @@ class GitHubStoreService {
       // Auto-remove scripts that are no longer in the repo; the file-path
       // fallback above means legacy scripts with existing repo files stay.
       const removedScripts = [];
+      const checkedForRemoval = new Set();
       for (const [installedId, localScript] of installedMap) {
+        if (checkedForRemoval.has(localScript)) continue;
+        checkedForRemoval.add(localScript);
         if (localScript.storeRepoId !== repoId) continue;
-        if (remoteIds.has(installedId)) continue;
+        if (remoteIds.has(installedId) || (localScript.storeScriptId && remoteIds.has(localScript.storeScriptId))) continue;
         if (localScript.storeFilePath && remoteFiles.has(localScript.storeFilePath)) continue;
         removedScripts.push(localScript);
       }
@@ -563,7 +570,7 @@ class GitHubStoreService {
 
       const installed = await this._getInstalledScripts();
       const scriptId = this._storeScriptId(scriptMeta);
-      let localScript = installed.find((s) => (s.id ?? s.storeScriptId) === scriptId);
+      let localScript = installed.find((s) => s.id === scriptId || s.storeScriptId === scriptId);
       // Legacy-installed scripts (pre-namespaced ids) match by repoId + file.
       if (!localScript && scriptMeta.file) {
         localScript = installed.find((s) => s.storeRepoId === repoId && s.storeFilePath === scriptMeta.file) ?? null;
@@ -587,7 +594,7 @@ class GitHubStoreService {
 
     const installed = await this._getInstalledScripts();
     const scriptId = this._storeScriptId(scriptMeta);
-    let local = installed.find((s) => (s.id ?? s.storeScriptId) === scriptId);
+    let local = installed.find((s) => s.id === scriptId || s.storeScriptId === scriptId);
     // Legacy-installed scripts (pre-namespaced ids) match by repoId + file.
     if (!local && scriptMeta.file) {
       local = installed.find((s) => s.storeRepoId === repoId && s.storeFilePath === scriptMeta.file) ?? null;
