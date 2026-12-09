@@ -45,7 +45,7 @@ function teMakeDraftEntry(target, sourceHash, baseTargetHash, flags = {}) {
     baseTargetHash,
     ...(typeof flags.originalBaseTargetHash === "string" ? { originalBaseTargetHash: flags.originalBaseTargetHash } : {}),
     ...(flags.lineChangeAcknowledged ? { lineChangeAcknowledged: true } : {}),
-    ...(flags.reconfirmed === true ? { reconfirmed: true, ...(typeof flags.localOnly === "boolean" ? { localOnly: flags.localOnly } : {}) } : {}),
+    ...(flags.reconfirmed === true ? { reconfirmed: true } : {}),
   };
 }
 
@@ -57,7 +57,6 @@ function teBuildDraftEntriesFromRows(rows) {
         originalBaseTargetHash: row.originalBaseTargetHash,
         lineChangeAcknowledged: row.lineChangeAcknowledged,
         reconfirmed: !!row.reconfirmed,
-        localOnly: row.localOnly === true,
       });
     }
   });

@@ -364,7 +364,6 @@ function teCreateRow(row) {
     row.edited = row.target !== row.originalTarget;
     if (row.edited) {
       row.reconfirmed = false;
-      row.localOnly = false;
       // A fresh edit is an explicit acknowledgement of the current base.
       row.lineChangeAcknowledged = true;
       row.originalBaseTargetHash = row.draftBaseTargetHash;
@@ -412,10 +411,10 @@ function teCreateRow(row) {
   const confirmBtn = document.createElement("button");
   confirmBtn.type = "button";
   confirmBtn.className = "te-restore-btn";
-  confirmBtn.textContent = i18n.t("common.apply");
-  async function teApplyLocalConfirm(localOnly = false) {
+  confirmBtn.textContent = i18n.t("translationEditor.stillCorrect");
+  confirmBtn.addEventListener("click", async () => {
+    if (row.prPending) return;
     row.reconfirmed = true;
-    row.localOnly = localOnly;
     row.lineChangeAcknowledged = true;
     row.originalBaseTargetHash = row.draftBaseTargetHash;
     row.status = teComputeStatus(row);
@@ -434,7 +433,6 @@ function teCreateRow(row) {
           sourceHash: row.currentSourceHash,
           baseTargetHash: row.currentTargetHash,
           reconfirmed: true,
-          localOnly,
         },
       });
       await teCommitPendingSave();
@@ -442,34 +440,6 @@ function teCreateRow(row) {
     } catch (_err) {
       // The in-memory state is already updated; persistence is best effort.
     }
-  }
-
-  confirmBtn.addEventListener("click", () => {
-    if (row.prPending) return;
-    const body = document.createElement("div");
-    const question = document.createElement("div");
-    question.textContent = i18n.t("translationEditor.confirmModal.question", { key: row.key });
-    body.appendChild(question);
-
-    const localBtn = document.createElement("button");
-    localBtn.type = "button";
-    localBtn.className = "btn";
-    localBtn.textContent = i18n.t("translationEditor.confirmModal.localOnly");
-    localBtn.addEventListener("click", async () => {
-      modal.remove();
-      await teApplyLocalConfirm(true);
-    });
-
-    const submitBtn = document.createElement("button");
-    submitBtn.type = "button";
-    submitBtn.className = "btn btn-primary";
-    submitBtn.textContent = i18n.t("translationEditor.confirmModal.submit");
-    submitBtn.addEventListener("click", async () => {
-      modal.remove();
-      await teApplyLocalConfirm(false);
-    });
-
-    const modal = createContentModal(i18n.t("translationEditor.confirmModal.title"), body, "", [localBtn, submitBtn]);
   });
   targetCell.appendChild(confirmBtn);
 
@@ -623,7 +593,7 @@ async function teRefreshSubmitCount() {
   let count = 0;
   for (const [key, draft] of Object.entries(drafts)) {
     if (!key.startsWith(prefix) || draft.status === "submitted" || !draft.entries) continue;
-    count += Object.values(draft.entries).filter((entry) => entry && entry.localOnly !== true).length;
+    count += Object.values(draft.entries).filter(Boolean).length;
   }
   teElements.submitBtn.textContent = count ? `${i18n.t("translationEditor.submit")} | ${count}` : i18n.t("translationEditor.submit");
 }
@@ -1216,7 +1186,6 @@ function teApplyDraftToRows(rows, draftEntries) {
     row.originalBaseTargetHash = typeof entry.originalBaseTargetHash === "string" ? entry.originalBaseTargetHash : null;
     row.lineChangeAcknowledged = entry.lineChangeAcknowledged === true;
     row.reconfirmed = entry.reconfirmed === true;
-    row.localOnly = entry.localOnly === true;
     row.status = teComputeStatus(row);
   });
 }
@@ -1225,7 +1194,6 @@ function teResetRowsToOriginal(rows) {
   rows.forEach((row) => {
     row.edited = false;
     row.reconfirmed = false;
-    row.localOnly = false;
     row.target = row.originalTarget;
     row.draftSourceHash = row.currentSourceHash;
     row.draftBaseTargetHash = row.currentTargetHash;
@@ -1445,11 +1413,9 @@ async function teLoadCurrentFileInner(forcePrRefresh = false, silent = false, po
           const entries = (await teLoadDraft(lang, file))?.entries || {};
           for (const entry of Object.values(entries)) {
             delete entry.reconfirmed;
-            delete entry.localOnly;
           }
           rows.forEach((row) => {
             row.reconfirmed = false;
-            row.localOnly = false;
           });
           if (isStale()) return;
           await teUpdateDraft(lang, file, { status: "draft", prUrl: "", prNumber: null, submissionIds: [], entries, warning, warningKeys });
@@ -1831,7 +1797,7 @@ async function teBuildPreviewChanges({ draftEntries, sourceFlat, targetFlat, pen
     if (typeof entry.target !== "string" || !Object.prototype.hasOwnProperty.call(sourceFlat, key)) return false;
     if (skipMissing || entry.target !== targetFlat[key]) return true;
     // Only an explicit per-key acknowledgement re-sends an unchanged value.
-    return entry.reconfirmed === true && entry.localOnly !== true;
+    return entry.reconfirmed === true;
   });
   // Rebase hashes against the files actually loaded for this preview. A draft
   // captured against an older English source must not block submission: the
@@ -2189,7 +2155,7 @@ function teShowImportModal({ acceptedByLang, rejected, errors, acceptedCount }) 
             previous && previous.target === entry.target
               ? {
                   ...entry,
-                  ...(previous.reconfirmed ? { reconfirmed: true, localOnly: previous.localOnly === true } : {}),
+                  ...(previous.reconfirmed ? { reconfirmed: true } : {}),
                 }
               : entry;
         }
