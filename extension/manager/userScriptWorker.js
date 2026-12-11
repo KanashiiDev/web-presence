@@ -187,7 +187,7 @@ class UserScriptManager {
     this._registrationMutex = typeof createMutex === "function" ? createMutex() : null;
   }
 
-  buildTrackDataScript(script, nonce) {
+  buildTrackDataScript(script, nonce, options = {}) {
     const { normalizedList } = PatternValidator.processPatterns(script.urlPatterns);
 
     // initCode runs ONCE, immediately at injection (before the DOM exists at document_start),
@@ -265,6 +265,7 @@ class UserScriptManager {
       const __STATE_FALLBACK_MS = 11100;
       // Session nonce: lets mainParser.js tell registered scripts from page-forged postMessages.
       const __nonce = ${q(nonce)};
+      const __isRedirectTab = ${options.redirectTab === true};
       const __userScriptUsedSettings = [];
       let __clearCalled = false;
       let __dryRun = false;
@@ -512,6 +513,106 @@ class UserScriptManager {
 
         return __requestResponse(message, "USER_SCRIPT_IFRAME_DATA_RESPONSE", 12000, (resolve) => resolve(null))
           .then((msg) => msg?.data || null);
+      }
+
+      // Activity the opener tab is reporting, or null when this tab was not opened by a
+      // tracked click or the opener has nothing to report. With oneTimeOnly the first
+      // non-null result is kept for the lifetime of this document.
+      let __openerDataOnce;
+      let __openerDataOncePromise = null;
+
+      function getOpenerData(options) {
+        if (!__isRedirectTab) return Promise.resolve(null);
+
+        const oneTimeOnly = options?.oneTimeOnly === true;
+        if (oneTimeOnly && __openerDataOnce !== undefined) return Promise.resolve(__openerDataOnce);
+        if (oneTimeOnly && __openerDataOncePromise) return __openerDataOncePromise;
+
+        const request = __requestResponse(
+          {
+            type: "USER_SCRIPT_OPENER_DATA_REQUEST",
+            requestId: "openerData_" + Date.now() + "_" + Math.random(),
+            nonce: __nonce,
+            id: ${idLiteral},
+          },
+          "USER_SCRIPT_OPENER_DATA_RESPONSE",
+          5000,
+          (resolve) => resolve(null),
+        ).then((msg) => msg?.data || null);
+
+        if (!oneTimeOnly) return request;
+
+        __openerDataOncePromise = request.then((data) => {
+          __openerDataOncePromise = null;
+          if (data) __openerDataOnce = data;
+          return data;
+        });
+        return __openerDataOncePromise;
+      }
+
+      // True only in a tab opened by a click on an alsoRegisterForTabs target.
+      function isRedirectTab() {
+        return __isRedirectTab;
+      }
+
+      const __redirectSelectors = [];
+      let __redirectClickHandler = null;
+
+      function __onRedirectClick(event) {
+        if (!event.isTrusted || !__redirectSelectors.length) return;
+        const target = event.target;
+        if (!target?.closest) return;
+        try {
+          if (!target.closest(__redirectSelectors.join(", "))) return;
+        } catch (_) {
+          return;
+        }
+        __send({
+          type: "USER_SCRIPT_ALSO_REGISTER_TABS",
+          nonce: __nonce,
+          id: ${idLiteral},
+        });
+      }
+
+      // Registers click targets whose opened tab should run this script too. Matching is
+      // "the next tab this document opens", not the clicked URL.
+      function alsoRegisterForTabs(targets) {
+        // Matching happens at click time, so a trigger may be added to the DOM later.
+        // The detached fragment only validates the selector syntax.
+        const selectors = (Array.isArray(targets) ? targets : [targets]).filter((selector) => {
+          if (typeof selector !== "string" || !selector.trim()) return false;
+          try {
+            document.createDocumentFragment().querySelector(selector);
+            return true;
+          } catch (_) {
+            return false;
+          }
+        });
+
+        if (!selectors.length) {
+          __userScriptLogOnce("warn", "alsoRegisterForTabs.noSelector", "alsoRegisterForTabs: no valid selector", 10000);
+          return function () {};
+        }
+
+        for (const selector of selectors) {
+          if (!__redirectSelectors.includes(selector)) __redirectSelectors.push(selector);
+        }
+
+        if (!__redirectClickHandler) {
+          __redirectClickHandler = __onRedirectClick;
+          document.addEventListener("click", __redirectClickHandler, true);
+        }
+
+        return function stop() {
+          for (const selector of selectors) {
+            const index = __redirectSelectors.indexOf(selector);
+            if (index !== -1) __redirectSelectors.splice(index, 1);
+          }
+          if (!__redirectSelectors.length && __redirectClickHandler) {
+            document.removeEventListener("click", __redirectClickHandler, true);
+            __redirectClickHandler = null;
+          }
+        };
       }
 
       function __ClearSignal() {}
@@ -971,6 +1072,10 @@ class UserScriptManager {
         if (__pollTimer) {
           clearTimeout(__pollTimer);
           __pollTimer = null;
+        }
+        if (__redirectClickHandler) {
+          document.removeEventListener("click", __redirectClickHandler, true);
+          __redirectClickHandler = null;
         }
         window.removeEventListener("message", __handlePauseMessage);
         __userScriptLog("info", "script.stop", {});

@@ -339,6 +339,8 @@ const clearRpcForTab = async (tabId, reason = "Tab closed") => {
         // While the custom status is enabled it owns Discord RPC - tab clears must not reset it
         if (state.customStatusEnabled) {
           logInfo(`[background:clearRpcForTab]: Custom status enabled, clear skipped for tab ${tabId}`, { tabId, hostname: domain, tabUrl: url });
+        } else if (openedTabIsSuppressedSource(tabId)) {
+          logInfo(`[background:clearRpcForTab]: Opener of a tracked tab, clear skipped for tab ${tabId}`, { tabId, hostname: domain, tabUrl: url });
         } else if (state.webOnlyMode) {
           await sendToWebOnlyBridge({ activity: null });
           logInfo(`[background:clearRpcForTab]: Cleared RPC for tab ${tabId} via web-only`, { tabId, hostname: domain, tabUrl: url });
@@ -760,7 +762,7 @@ const updateRpc = async (data, tabId) => {
 
   try {
     const base = state.activeTabMap.get(tabId);
-    let parserId = base?.parserId;
+    let parserId = base?.parserId || openedTabScriptId(tabId);
 
     if (!parserId) {
       try {
@@ -934,7 +936,8 @@ const mainLoop = async () => {
     const extraTabs = (await Promise.all(trackedIds.filter((id) => !audibleTabs.some((t) => t.id === id)).map((id) => browser.tabs.get(id).catch(() => null)))).filter(
       (t) => t !== null,
     );
-    tabs = [...audibleTabs, ...extraTabs];
+    // A tab that opened a tracked tab does not compete with it for the active activity slot.
+    tabs = [...audibleTabs, ...extraTabs].filter((tab) => !openedTabIsSuppressedSource(tab.id));
 
     if (!tabs.length) {
       await deferredCleanup();
@@ -1327,6 +1330,9 @@ keepAliveBackground();
 
 // Setup Iframe Listeners
 setupIframeListeners();
+
+// Setup Opened Tab Tracking
+openedTabSetup();
 
 // Start
 const init = async () => {

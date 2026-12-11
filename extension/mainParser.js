@@ -413,6 +413,7 @@ window.registerParser = async function ({
   userScript = false,
   initOnly = false,
   skipSave = false,
+  parserId,
   ...rest
 }) {
   const domains = (Array.isArray(domain) ? domain : [domain]).filter(Boolean);
@@ -434,7 +435,7 @@ window.registerParser = async function ({
 
   // bind the id
   const primaryDomain = domains[0];
-  const id = generateParserKey(primaryDomain, urlPatterns, authors);
+  const id = typeof parserId === "string" && parserId ? parserId : generateParserKey(primaryDomain, urlPatterns, authors);
   const boundUseSetting = (key, label, type = "text", defaultValue = "", newValue) => useSetting(id, key, label, type, defaultValue, newValue, locales);
   const patternRegexes = (urlPatterns || []).map(parseUrlPattern);
 
@@ -1004,9 +1005,11 @@ const USER_SCRIPT_NONCE_VALIDATED_TYPES = new Set([
   "USER_SCRIPT_MEMO_SET",
   "USER_SCRIPT_MEMO_GET",
   "USER_SCRIPT_IFRAME_DATA_REQUEST",
+  "USER_SCRIPT_OPENER_DATA_REQUEST",
   "USER_SCRIPT_LOG",
   "USER_SCRIPT_HISTORY_BLOCK",
   "USER_SCRIPT_PAUSED_REQUEST",
+  "USER_SCRIPT_ALSO_REGISTER_TABS",
   "QUERY_PARSER_READY",
 ]);
 let userScriptNonceMap = null;
@@ -1206,6 +1209,14 @@ window.addEventListener("message", async (event) => {
         "*",
       );
     });
+  } else if (msg?.type === "USER_SCRIPT_OPENER_DATA_REQUEST") {
+    const { requestId, id } = msg;
+    let data = null;
+    try {
+      const res = await browser.runtime.sendMessage({ type: "USER_SCRIPT_OPENER_DATA_REQUEST", scriptId: id });
+      data = res?.ok ? (res.data ?? null) : null;
+    } catch {}
+    window.postMessage({ type: "USER_SCRIPT_OPENER_DATA_RESPONSE", requestId, data }, "*");
   } else if (msg?.type === "USER_SCRIPT_HISTORY_BLOCK") {
     const { blocked, reason, id } = msg;
     browser.runtime
@@ -1217,6 +1228,16 @@ window.addEventListener("message", async (event) => {
       })
       .catch(() => {});
   }
+  if (msg?.type === "USER_SCRIPT_ALSO_REGISTER_TABS") {
+    if (typeof msg.id === "string") {
+      browser.runtime
+        .sendMessage({
+          type: "USER_SCRIPT_ALSO_REGISTER_TABS",
+          scriptId: msg.id,
+        })
+        .catch(() => {});
+    }
+  }
   if (msg?.type === "USER_SCRIPT_TRACK_DATA") {
     // Handle User Script Track Data
     const domain = msg.data.domain || location.host;
@@ -1226,6 +1247,7 @@ window.addEventListener("message", async (event) => {
     if (typeof window.registerParser === "function") {
       const autoDetectEnabled = msg.data.mode === "watch" && msg.data.watchAutoDetect && msg.data.watchAutoDetect !== "disable";
       window.registerParser?.({
+        parserId: typeof msg.data.id === "string" ? msg.data.id : undefined,
         title: msg.data.title,
         domain: msg.data.domains || msg.data.domain,
         authors: msg.data.authors,

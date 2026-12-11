@@ -951,10 +951,15 @@ const handleUpdateRpc = async (req, sender) => {
     return { ok: false, error: "Tab not found" };
   }
 
+  // The opener of a tracked tab stops competing, so the opened tab owns the activity.
+  if (openedTabIsSuppressedSource(tabId)) {
+    return { ok: true, suppressed: true };
+  }
+
   const now = Date.now();
   const { title, artist, progress, duration } = req.data;
   const current = state.activeTabMap.get(tabId) || {};
-  let parserId = current.parserId;
+  let parserId = current.parserId || openedTabScriptId(tabId);
 
   // Match the parser via the tab URL
   if (tabInfo.url) {
@@ -1083,6 +1088,11 @@ const handleClearRpc = async (sender) => {
     return { ok: false, error: "No tab info" };
   }
 
+  // The opener of a tracked tab does not own the activity, so it must not clear it.
+  if (openedTabIsSuppressedSource(tab.id)) {
+    return { ok: true, suppressed: true };
+  }
+
   if (state.webOnlyMode) {
     try {
       await sendToWebOnlyBridge({ activity: null });
@@ -1193,7 +1203,12 @@ const handleIsHostnameMatch = async (sender) => {
   }
 
   // Allowed Domain Control
-  const allowed = await isAllowedDomain(url.hostname, url.pathname);
+  // Tabs opened by a tracked click run the userscript that opened them, so they are allowed
+  // without a matching parser entry.
+  const redirectScriptId = openedTabScriptId(tab.id);
+  const allowed = redirectScriptId
+    ? { ok: true, match: `[isAllowedDomain]: Redirect tab (parser: ${redirectScriptId})` }
+    : await isAllowedDomain(url.hostname, url.pathname);
   if (!allowed.ok) {
     return { ok: false, match: allowed.match, error: allowed.error };
   }
@@ -1203,6 +1218,7 @@ const handleIsHostnameMatch = async (sender) => {
   if (activeTabMap.size > 0 && !activeTabMap.has(tab.id)) {
     for (const [activeTabId, tabData] of activeTabMap) {
       if (!tabData.isAudioPlaying) continue;
+      if (openedTabIsSuppressedSource(activeTabId)) continue;
 
       try {
         const activeTab = await browser.tabs.get(activeTabId);
@@ -2049,6 +2065,22 @@ const setupListeners = () => {
           case "IS_HOSTNAME_MATCH":
             result = await handleIsHostnameMatch(sender);
             break;
+          case "USER_SCRIPT_ALSO_REGISTER_TABS":
+            result = openedTabArm(sender, req);
+            break;
+          case "USER_SCRIPT_OPENER_DATA_REQUEST": {
+            const tabId = sender?.tab?.id;
+            const scriptId = typeof req.scriptId === "string" ? req.scriptId : null;
+            const sourceTabId = typeof tabId === "number" && scriptId ? openedTabSourceTabId(tabId) : null;
+            // Only the tab opened by this script may read the opener's activity.
+            if (sourceTabId === null || openedTabScriptId(tabId) !== scriptId) {
+              result = { ok: false, data: null };
+              break;
+            }
+            const data = await safePingTab(sourceTabId);
+            result = { ok: true, data: data || null };
+            break;
+          }
           case "GET_RPC_PORT":
             result = await handleGetRpcPort();
             break;
