@@ -325,20 +325,57 @@ function createTitleElements(root, editMode) {
   selectorTip.textContent = "i";
 
   selectorTip.addEventListener("click", async () => {
-    const children = Object.entries(FIELDS_CONFIG)
+    const fields = Object.entries(FIELDS_CONFIG)
       .filter(([, field]) => field.desc)
-      .flatMap(([key, field], index, array) => {
+      .map(([key, field]) => {
         const ignoreType = ["name", "domain"].includes(key);
-        const hasType = !ignoreType && typeof field.placeholder === "string";
-        const line = [h("b", {}, t(field.label)), hasType ? h("i", {}, ` - ${field.placeholder}`) : null, h("br", {}), t(field.desc)];
-        if (index < array.length - 1) {
-          line.push(h("br", {}), h("br", {}));
-        }
+        const typeLabel = ignoreType ? null : field.type === "select" ? t("selector.tip.type.select") : field.placeholder;
 
-        return line;
+        const badges = [];
+        if (typeLabel) badges.push(h("span", { class: "selector-tip-type" }, t(typeLabel)));
+        if (field.required) badges.push(h("span", { class: "selector-tip-badge" }, t("selector.tip.badge.required")));
+
+        return h(
+          "span",
+          { class: "selector-tip-item" },
+          h("span", { class: "selector-tip-item-head" }, h("span", { class: "selector-tip-item-label" }, t(field.label)), ...badges),
+          h("span", { class: "selector-tip-item-desc" }, t(field.desc)),
+        );
       });
 
-    const body = h("span", {}, ...children);
+    const flags = [
+      { code: "[ignore='selector']", desc: "selector.tip.flag.ignore" },
+      { code: "[only='selector']", desc: "selector.tip.flag.only" },
+      { code: "[strip='regex']", desc: "selector.tip.flag.strip" },
+      { code: "[parent] / [parent=N]", desc: "selector.tip.flag.parent" },
+      { code: "[closest='selector']", desc: "selector.tip.flag.closest" },
+      { code: "[attr='name']", desc: "selector.tip.flag.attr" },
+    ].map((flag) =>
+      h(
+        "span",
+        { class: "selector-tip-flag" },
+        h("span", { class: "dlg-tag selector-tip-code" }, flag.code),
+        h("span", { class: "selector-tip-flag-desc" }, t(flag.desc)),
+      ),
+    );
+
+    const body = h(
+      "span",
+      { class: "selector-tip" },
+      h("span", { class: "selector-tip-intro" }, t("selector.tip.intro")),
+      h(
+        "span",
+        { class: "selector-tip-section" },
+        h("span", { class: "selector-tip-heading" }, t("selector.tip.fieldsTitle")),
+        h("span", { class: "selector-tip-grid" }, ...fields),
+      ),
+      h(
+        "span",
+        { class: "selector-tip-section" },
+        h("span", { class: "selector-tip-heading" }, t("selector.tip.flagsTitle")),
+        h("span", { class: "selector-tip-flags" }, ...flags),
+      ),
+    );
 
     await showAlert(t("selector.editor.addNew"), body, "tip", {
       target: root,

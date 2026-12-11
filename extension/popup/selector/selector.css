@@ -139,6 +139,136 @@ a {
   margin: 0 0 8px;
 }
 
+#userRpc-selectorRoot .dlg-box:has(.selector-tip) {
+  width: min(92vw, 720px);
+}
+
+.selector-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-right: 12px;
+}
+
+.selector-tip-intro {
+  display: block;
+  color: var(--text-color-muted);
+}
+
+.selector-tip-section {
+  display: block;
+}
+
+.selector-tip-heading {
+  display: block;
+  margin-bottom: 8px;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-color-muted);
+}
+
+.selector-tip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.selector-tip-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--foreground-color-200);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.selector-tip-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.selector-tip-item-label {
+  font-weight: 600;
+  color: var(--text-color-primary);
+}
+
+.selector-tip-item-desc {
+  display: block;
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  color: var(--text-color-secondary);
+}
+
+.selector-tip-type,
+.selector-tip-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-xs);
+  color: var(--text-color-muted);
+  background: var(--foreground-color-300);
+}
+
+.selector-tip-code {
+  background: var(--foreground-color-300);
+}
+
+.selector-tip-badge {
+  background: var(--accent-color);
+  border-color: var(--accent-color-border);
+  color: var(--text-color-btn);
+}
+
+.selector-tip-flags {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.selector-tip-flag {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--foreground-color-200);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.selector-tip-code {
+  margin: 0;
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selector-tip-flag-desc {
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  color: var(--text-color-secondary);
+}
+
+@media (max-width: 560px) {
+  .selector-tip-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .selector-tip-flag {
+    grid-template-columns: 1fr;
+    align-items: start;
+    gap: 4px;
+  }
+}
+
 h1,
 h2,
 h3,
