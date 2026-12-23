@@ -266,60 +266,37 @@ function teShowNewDiscussionModal() {
   const categorySelect = document.createElement("select");
   categoryLabel.append(categorySpan, categorySelect);
 
-  const bodyLabel = document.createElement("label");
-  bodyLabel.className = "te-field";
-  const bodySpan = document.createElement("span");
-  bodySpan.textContent = i18n.t("translationEditor.discussions.newBody");
-  const bodyInput = document.createElement("textarea");
-  bodyInput.rows = 6;
-  bodyLabel.append(bodySpan, bodyInput);
-
   const status = document.createElement("div");
   status.className = "contribute-status error";
   status.hidden = true;
 
-  const submit = document.createElement("button");
-  submit.type = "button";
-  submit.className = "btn btn-primary";
-  submit.textContent = i18n.t("translationEditor.discussions.newSubmit");
-
-  body.append(titleLabel, categoryLabel, bodyLabel, status);
-
-  const modal = createContentModal(i18n.t("translationEditor.discussions.new"), body, "te-new-discussion-modal", [submit]);
-  teWrapModalClose(modal);
-  const close = () => modal.remove();
-
-  const submitDiscussion = async () => {
-    const title = titleInput.value.trim();
-    const message = bodyInput.value.trim();
-    if (!title || !message) return;
-    status.hidden = true;
-    submit.disabled = true;
-    submit.textContent = i18n.t("translationEditor.discussion.sending");
-    try {
-      await teEnsureDiscussionsAccess();
-      const discussion = await teCreateStandaloneDiscussion({ title, categoryId: categorySelect.value, body: message });
+  const composer = teDiscCreateComposer({
+    placeholder: i18n.t("translationEditor.discussion.preview.empty"),
+    sendLabel: i18n.t("translationEditor.discussions.newSubmit"),
+    onSend: async (text) => {
+      const title = titleInput.value.trim();
+      if (!title || !text) return;
+      status.hidden = true;
+      const discussion = await teCreateStandaloneDiscussion({
+        title,
+        categoryId: categorySelect.value,
+        body: text,
+      });
       close();
       await teLoadDiscussionsPage({ reset: true });
       teMainDiscState.selectedId = discussion.id;
       await teOpenMainDiscussion(discussion.id);
-    } catch (err) {
-      status.hidden = false;
-      status.textContent = teDiscErrorMessage(err);
-    } finally {
-      submit.disabled = false;
-      submit.textContent = i18n.t("translationEditor.discussions.newSubmit");
-    }
-  };
-
-  submit.addEventListener("click", async () => {
-    const token = await teGetGithubTokenCached();
-    if (!token) {
-      await teShowDeviceFlowModal({ onSuccess: () => submitDiscussion() });
-      return;
-    }
-    await submitDiscussion();
+    },
   });
+
+  body.append(titleLabel, categoryLabel, composer.element, status);
+
+  const modal = createContentModal(i18n.t("translationEditor.discussions.new"), body, "te-new-discussion-modal", []);
+  teWrapModalClose(modal);
+  const close = () => modal.remove();
+
+  composer.focus();
+  titleInput.focus();
 
   teEnsureDiscussionsAccess()
     .then((access) => {
@@ -334,6 +311,4 @@ function teShowNewDiscussionModal() {
       status.hidden = false;
       status.textContent = teDiscErrorMessage(err);
     });
-
-  titleInput.focus();
 }

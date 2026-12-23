@@ -28,7 +28,7 @@ function onboardingStepIds(state) {
   return steps;
 }
 
-async function showOnboarding({ loadingOverlay } = {}) {
+async function showOnboarding({ loadingOverlay, i18nReady } = {}) {
   if (loadingOverlay) loadingOverlay.remove();
 
   const state = {
@@ -180,6 +180,7 @@ async function showOnboarding({ loadingOverlay } = {}) {
     },
     applyLanguage: async (lang) => {
       if (state.installing) return;
+      await i18nReady;
       await i18n.setLang(lang, "extension");
       state.lang = lang;
       shell.backBtn.textContent = i18n.t("button.back");

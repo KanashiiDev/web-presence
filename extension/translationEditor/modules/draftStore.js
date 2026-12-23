@@ -1,9 +1,12 @@
+const TE_DRAFT_DB_NAME = "translationEditorDrafts";
+const TE_DRAFT_STORE_NAME = "drafts";
+const TE_DRAFT_DB_VERSION = 1;
 const TE_DRAFT_STORAGE_PREFIX = "translationDrafts:";
 const TE_LEGACY_DRAFT_KEY = "translationDrafts";
 let teDraftMigration = null;
+let _draftDbPromise = null;
 
 function teDraftKey(lang, file) {
-  // Case-insensitive filesystems make `zh-CN` and `zh-cn` the same draft.
   return `${teNormalizeLang(lang)}/${file}`;
 }
 
@@ -17,24 +20,36 @@ function teParseDraftKey(key) {
   return { lang: key.slice(0, separator), file: key.slice(separator + 1) };
 }
 
-// One-time migration from the old single-object layout. Per-file keys avoid a
-// read-modify-write of every language on each keystroke and prevent lost
-// updates between draft writes and submit/load metadata updates.
+function _openDraftDB() {
+  if (_draftDbPromise) return _draftDbPromise;
+  _draftDbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(TE_DRAFT_DB_NAME, TE_DRAFT_DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(TE_DRAFT_STORE_NAME)) {
+        db.createObjectStore(TE_DRAFT_STORE_NAME, { keyPath: null });
+      }
+    };
+    req.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onclose = () => {
+        _draftDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = (e) => reject(e.target.error);
+    req.onblocked = () => reject(new Error("draftStore: IndexedDB blocked"));
+  }).catch((err) => {
+    _draftDbPromise = null;
+    return Promise.reject(err);
+  });
+  return _draftDbPromise;
+}
+
 async function teMigrateLegacyDrafts() {
   if (!teDraftMigration) {
     teDraftMigration = (async () => {
-      const stored = await browser.storage.local.get(TE_LEGACY_DRAFT_KEY);
-      const legacy = stored[TE_LEGACY_DRAFT_KEY];
-      if (!legacy || typeof legacy !== "object") return;
-      const targets = Object.keys(legacy).map((key) => `${TE_DRAFT_STORAGE_PREFIX}${key}`);
-      const existing = targets.length ? await browser.storage.local.get(targets) : {};
-      const updates = {};
-      Object.entries(legacy).forEach(([key, value]) => {
-        const target = `${TE_DRAFT_STORAGE_PREFIX}${key}`;
-        if (!existing[target]) updates[target] = value;
-      });
-      if (Object.keys(updates).length) await browser.storage.local.set(updates);
-      await browser.storage.local.remove(TE_LEGACY_DRAFT_KEY);
+      // TranslationEditor is not a public system yet; no legacy migration needed.
     })();
   }
   return teDraftMigration;
@@ -43,34 +58,65 @@ async function teMigrateLegacyDrafts() {
 async function teLoadDraft(lang, file) {
   await teMigrateLegacyDrafts();
   const key = teDraftStorageKey(lang, file);
-  const stored = await browser.storage.local.get(key);
-  return stored[key] || null;
+  const db = await _openDraftDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_DRAFT_STORE_NAME, "readonly");
+    const req = tx.objectStore(TE_DRAFT_STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
 }
 
-// Returns the same shape used by the submit preview: { "lang/file.json": draft }.
 async function teLoadAllDrafts() {
   await teMigrateLegacyDrafts();
-  const stored = await browser.storage.local.get(null);
-  const drafts = {};
-  Object.entries(stored).forEach(([key, value]) => {
-    if (key.startsWith(TE_DRAFT_STORAGE_PREFIX) && value && typeof value === "object") {
-      drafts[key.slice(TE_DRAFT_STORAGE_PREFIX.length)] = value;
-    }
+  const db = await _openDraftDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_DRAFT_STORE_NAME, "readonly");
+    const store = tx.objectStore(TE_DRAFT_STORE_NAME);
+    const keysReq = store.getAllKeys();
+    const valsReq = store.getAll();
+    let keys;
+    let vals;
+    const tryResolve = () => {
+      if (keys === undefined || vals === undefined) return;
+      const drafts = {};
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const value = vals[i];
+        if (typeof key === "string" && key.startsWith(TE_DRAFT_STORAGE_PREFIX) && value && typeof value === "object") {
+          drafts[key.slice(TE_DRAFT_STORAGE_PREFIX.length)] = value;
+        }
+      }
+      resolve(drafts);
+    };
+    keysReq.onsuccess = () => {
+      keys = keysReq.result;
+      tryResolve();
+    };
+    valsReq.onsuccess = () => {
+      vals = valsReq.result;
+      tryResolve();
+    };
+    keysReq.onerror = valsReq.onerror = () => reject(keysReq.error ?? valsReq.error);
   });
-  return drafts;
 }
 
 async function teSaveDraft(lang, file, entries) {
   await teMigrateLegacyDrafts();
   const key = teDraftStorageKey(lang, file);
+  const db = await _openDraftDB();
+  const previous = (await teLoadDraft(lang, file)) || {};
   if (!Object.keys(entries).length) {
-    await browser.storage.local.remove(key);
+    if (previous.status !== "submitted") {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(TE_DRAFT_STORE_NAME, "readwrite");
+        const req = tx.objectStore(TE_DRAFT_STORE_NAME).delete(key);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
     return;
   }
-  const stored = await browser.storage.local.get(key);
-  const previous = stored[key] || {};
-  // A real edit reopens a submitted draft. An unchanged flush (e.g. a timer
-  // firing after submit) must keep "submitted" so merge detection still works.
   const changed = !previous.entries || JSON.stringify(previous.entries) !== JSON.stringify(entries);
   const draft = {
     ...previous,
@@ -78,18 +124,36 @@ async function teSaveDraft(lang, file, entries) {
     updatedAt: new Date().toISOString(),
     entries,
   };
-  await browser.storage.local.set({ [key]: draft });
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_DRAFT_STORE_NAME, "readwrite");
+    const req = tx.objectStore(TE_DRAFT_STORE_NAME).put(draft, key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
 }
 
 async function teUpdateDraft(lang, file, patch) {
   await teMigrateLegacyDrafts();
   const key = teDraftStorageKey(lang, file);
-  const stored = await browser.storage.local.get(key);
-  if (!stored[key]) return;
-  await browser.storage.local.set({ [key]: { ...stored[key], ...patch, updatedAt: new Date().toISOString() } });
+  const db = await _openDraftDB();
+  const previous = await teLoadDraft(lang, file);
+  if (!previous) return;
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_DRAFT_STORE_NAME, "readwrite");
+    const req = tx.objectStore(TE_DRAFT_STORE_NAME).put({ ...previous, ...patch, updatedAt: new Date().toISOString() }, key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
 }
 
 async function teClearDraft(lang, file) {
   await teMigrateLegacyDrafts();
-  await browser.storage.local.remove(teDraftStorageKey(lang, file));
+  const key = teDraftStorageKey(lang, file);
+  const db = await _openDraftDB();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_DRAFT_STORE_NAME, "readwrite");
+    const req = tx.objectStore(TE_DRAFT_STORE_NAME).delete(key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
 }

@@ -9,6 +9,56 @@ const TE_LOCALES_REPO = { owner: "KanashiiDev", name: "web-presence-locales", br
 const TE_LOCALES_RAW_BASE = `https://raw.githubusercontent.com/${TE_LOCALES_REPO.owner}/${TE_LOCALES_REPO.name}`;
 const TE_MANIFEST_PATH = "runtime/manifest.json";
 const TE_LOCALE_NAMESPACES = ["extension", "server", "shared"];
+const TE_LOCALE_CACHE_DB_NAME = "translationEditorLocaleCache";
+const TE_LOCALE_CACHE_STORE_NAME = "localeCache";
+const TE_LOCALE_CACHE_DB_VERSION = 1;
+let _localeCacheDbPromise = null;
+
+function _openLocaleCacheDB() {
+  if (_localeCacheDbPromise) return _localeCacheDbPromise;
+  _localeCacheDbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(TE_LOCALE_CACHE_DB_NAME, TE_LOCALE_CACHE_DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(TE_LOCALE_CACHE_STORE_NAME)) {
+        db.createObjectStore(TE_LOCALE_CACHE_STORE_NAME, { keyPath: null });
+      }
+    };
+    req.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onclose = () => {
+        _localeCacheDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = (e) => reject(e.target.error);
+    req.onblocked = () => reject(new Error("localeCache: IndexedDB blocked"));
+  }).catch((err) => {
+    _localeCacheDbPromise = null;
+    return Promise.reject(err);
+  });
+  return _localeCacheDbPromise;
+}
+
+async function _localeCacheGet(key) {
+  const db = await _openLocaleCacheDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_LOCALE_CACHE_STORE_NAME, "readonly");
+    const req = tx.objectStore(TE_LOCALE_CACHE_STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function _localeCachePut(key, value) {
+  const db = await _openLocaleCacheDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_LOCALE_CACHE_STORE_NAME, "readwrite");
+    const req = tx.objectStore(TE_LOCALE_CACHE_STORE_NAME).put(value, key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
 
 function teLocalePayloadIsValid(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
@@ -80,8 +130,8 @@ async function teMapWithLimit(items, limit, mapper) {
 }
 
 async function teRefreshTranslationLocales() {
-  const stored = await browser.storage.local.get([TE_LOCALE_CACHE_KEY, "lang"]);
-  const previous = stored[TE_LOCALE_CACHE_KEY];
+  const langStored = await browser.storage.local.get("lang");
+  const previous = await _localeCacheGet(TE_LOCALE_CACHE_KEY);
   const hasCurrentCache = !!previous && previous.schemaVersion === TE_LOCALE_CACHE_VERSION && previous.repo === TE_LOCALES_RAW_BASE;
   const cache = hasCurrentCache ? previous : null;
 
@@ -103,7 +153,7 @@ async function teRefreshTranslationLocales() {
     minIntervalMs: token ? 30000 : 60000,
   });
   if (!head.ok || !head.sha) {
-    if (cache) await browser.storage.local.set({ [TE_LOCALE_CACHE_KEY]: { ...cache, fetchedAt: Date.now() } });
+    if (cache) await _localeCachePut(TE_LOCALE_CACHE_KEY, { ...cache, fetchedAt: Date.now() });
     return;
   }
   const manifestUrl = `${TE_LOCALES_RAW_BASE}/${head.sha}/${TE_MANIFEST_PATH}`;
@@ -117,19 +167,19 @@ async function teRefreshTranslationLocales() {
   }
 
   if (manifestResult.unchanged && cache) {
-    await browser.storage.local.set({ [TE_LOCALE_CACHE_KEY]: { ...cache, fetchedAt: Date.now() } });
+    await _localeCachePut(TE_LOCALE_CACHE_KEY, { ...cache, fetchedAt: Date.now() });
     return;
   }
 
   const manifest = manifestResult.data;
   if (cache?.snapshot === manifest.snapshot) {
     const refreshed = { ...cache, fetchedAt: Date.now(), manifest: { ...cache.manifest, etag: manifestResult.etag || cache.manifest.etag } };
-    await browser.storage.local.set({ [TE_LOCALE_CACHE_KEY]: refreshed });
+    await _localeCachePut(TE_LOCALE_CACHE_KEY, refreshed);
     return;
   }
 
   const snapshotBase = `${TE_LOCALES_RAW_BASE}/${manifest.snapshot}/locales`;
-  const langs = new Set(["en", ...Object.keys(manifest.languages), ...teLocaleCandidates(stored.lang)]);
+  const langs = new Set(["en", ...Object.keys(manifest.languages), ...teLocaleCandidates(langStored.lang)]);
   const tasks = [];
   langs.forEach((lang) => {
     const declaredFiles = manifest.languages[lang]?.files || {};
@@ -207,7 +257,7 @@ async function teRefreshTranslationLocales() {
     metadata,
     langs: nextLangs,
   };
-  await browser.storage.local.set({ [TE_LOCALE_CACHE_KEY]: nextCache });
+  await _localeCachePut(TE_LOCALE_CACHE_KEY, nextCache);
   logInfo(`[TranslationLocales]: refreshed snapshot ${manifest.snapshot.slice(0, 8)} across ${langs.size} language(s), ${failed} file(s) failed`);
 }
 
@@ -226,8 +276,7 @@ async function teSetupTranslationLocalesAlarm() {
 
   // First run (or a stale cache) must be fully populated before the rest of the
   // background work starts, so the very first page already sees translations.
-  const stored = await browser.storage.local.get(TE_LOCALE_CACHE_KEY);
-  const cache = stored[TE_LOCALE_CACHE_KEY];
+  const cache = await _localeCacheGet(TE_LOCALE_CACHE_KEY);
   const isFresh = cache?.schemaVersion === TE_LOCALE_CACHE_VERSION && Date.now() - (cache.fetchedAt || 0) < TE_LOCALE_CHECK_MINS * 60 * 1000;
   if (!isFresh) {
     const refresh = teRefreshTranslationLocales().catch((err) => logError("[TranslationLocales]: initial refresh failed:", err));

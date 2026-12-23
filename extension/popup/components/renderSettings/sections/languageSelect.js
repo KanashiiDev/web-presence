@@ -1,3 +1,45 @@
+const TE_LOCALE_CACHE_KEY = "translationLocaleCache";
+const TE_LOCALE_CACHE_DB_NAME = "translationEditorLocaleCache";
+const TE_LOCALE_CACHE_STORE_NAME = "localeCache";
+const TE_LOCALE_CACHE_DB_VERSION = 1;
+let _localeCacheDbPromise = null;
+
+function _openLocaleCacheDB() {
+  if (_localeCacheDbPromise) return _localeCacheDbPromise;
+  _localeCacheDbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(TE_LOCALE_CACHE_DB_NAME, TE_LOCALE_CACHE_DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(TE_LOCALE_CACHE_STORE_NAME)) {
+        db.createObjectStore(TE_LOCALE_CACHE_STORE_NAME, { keyPath: null });
+      }
+    };
+    req.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onclose = () => {
+        _localeCacheDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = (e) => reject(e.target.error);
+    req.onblocked = () => reject(new Error("localeCache: IndexedDB blocked"));
+  }).catch((err) => {
+    _localeCacheDbPromise = null;
+    return Promise.reject(err);
+  });
+  return _localeCacheDbPromise;
+}
+
+async function _localeCacheGet(key) {
+  const db = await _openLocaleCacheDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_LOCALE_CACHE_STORE_NAME, "readonly");
+    const req = tx.objectStore(TE_LOCALE_CACHE_STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 async function loadExtensionLanguages() {
   // The locales repository owns the language catalog. Its snapshot-pinned
   // copy is cached by the background; fall back to the packaged list only
@@ -5,8 +47,7 @@ async function loadExtensionLanguages() {
   let catalog = null;
   let publishedCodes = null;
   for (let attempt = 0; attempt < 20; attempt++) {
-    const stored = await browser.storage.local.get("translationLocaleCache");
-    const cache = stored?.translationLocaleCache;
+    const cache = await _localeCacheGet(TE_LOCALE_CACHE_KEY);
     if (cache?.schemaVersion === 2 && cache.metadata?.content) {
       catalog = cache.metadata.content;
       publishedCodes = cache.manifest?.content?.languages || null;

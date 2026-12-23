@@ -52,7 +52,9 @@ function teMakeDraftEntry(target, sourceHash, baseTargetHash, flags = {}) {
 function teBuildDraftEntriesFromRows(rows) {
   const entries = {};
   rows.forEach((row) => {
-    if (!row.prPending && (row.target !== row.originalTarget || row.reconfirmed)) {
+    const edited = !row.prPending && (row.target !== row.originalTarget || row.reconfirmed);
+    const submitted = row.prPending && row.draftSubmitted;
+    if (edited || submitted) {
       entries[row.key] = teMakeDraftEntry(row.target, row.draftSourceHash, row.draftBaseTargetHash, {
         originalBaseTargetHash: row.originalBaseTargetHash,
         lineChangeAcknowledged: row.lineChangeAcknowledged,

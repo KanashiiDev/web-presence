@@ -577,7 +577,8 @@ domLoadedListener = async () => {
     await applyThemeSettings();
 
     // i18n
-    await i18n.load("extension");
+    const i18nReady = i18n.load("extension");
+    await i18nReady;
 
     applyTsPlugins();
     // Check for wide mode parameter
@@ -601,7 +602,7 @@ domLoadedListener = async () => {
 
     let onboardingJustCompleted = false;
     if (!setup.initialSetupDone) {
-      onboardingJustCompleted = await showOnboarding({ loadingOverlay });
+      onboardingJustCompleted = await showOnboarding({ loadingOverlay, i18nReady });
       const { webOnlyMode: activeWebMode } = await browser.storage.local.get("webOnlyMode");
       storedWebMode = activeWebMode;
     }

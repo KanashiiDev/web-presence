@@ -220,6 +220,10 @@ body {
   margin-top: 2px;
 }
 
+.te-cancel[hidden] {
+  display: none;
+}
+
 .te-workspace {
   min-width: 0;
   min-height: 0;
@@ -857,7 +861,7 @@ body[data-te-view="home"] .te-view-tabs {
 
 .table-row[data-status="Untranslated"] .target-input {
   border-style: dashed;
-  border-color: var(--yellow-color);
+  border-color: var(--yellow-color-dark);
   background: rgba(234, 178, 13, 0.05);
 }
 

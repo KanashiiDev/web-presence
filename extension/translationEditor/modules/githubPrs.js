@@ -418,6 +418,7 @@ function teApplyPrState(rows, lang, namespace, openPrs) {
     row.prUrl = "";
     row.prValue = "";
     row.prConflicts = [];
+    row.draftSubmitted = false;
     row.status = teComputeStatus(row);
   });
 

@@ -71,7 +71,49 @@
 
   const LOG_PREFIX = "[WEB PRESENCE - i18n]:";
   const LOCALE_CACHE_KEY = "translationLocaleCache";
+  const LANG_STORAGE_KEY = "lang";
   let localeCacheWaitDone = false;
+
+  const TE_LOCALE_CACHE_DB_NAME = "translationEditorLocaleCache";
+  const TE_LOCALE_CACHE_STORE_NAME = "localeCache";
+  const TE_LOCALE_CACHE_DB_VERSION = 1;
+  let _localeCacheDbPromise = null;
+
+  function _openLocaleCacheDB() {
+    if (_localeCacheDbPromise) return _localeCacheDbPromise;
+    _localeCacheDbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(TE_LOCALE_CACHE_DB_NAME, TE_LOCALE_CACHE_DB_VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(TE_LOCALE_CACHE_STORE_NAME)) {
+          db.createObjectStore(TE_LOCALE_CACHE_STORE_NAME, { keyPath: null });
+        }
+      };
+      req.onsuccess = (e) => {
+        const db = e.target.result;
+        db.onclose = () => {
+          _localeCacheDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = (e) => reject(e.target.error);
+      req.onblocked = () => reject(new Error("localeCache: IndexedDB blocked"));
+    }).catch((err) => {
+      _localeCacheDbPromise = null;
+      return Promise.reject(err);
+    });
+    return _localeCacheDbPromise;
+  }
+
+  async function _localeCacheGet(key) {
+    const db = await _openLocaleCacheDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(TE_LOCALE_CACHE_STORE_NAME, "readonly");
+      const req = tx.objectStore(TE_LOCALE_CACHE_STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
 
   // First run: the snapshot cache is populated asynchronously. Gate the first
   // load so pages never render with English before the real locales arrive.
@@ -101,10 +143,9 @@
 
   async function localeSourceState(namespace) {
     if (namespace === "extension") {
-      if (typeof browser === "undefined" || !browser?.storage?.local) return { ready: true, fresh: true };
+      if (typeof browser === "undefined" || (!browser?.storage?.local && typeof indexedDB === "undefined")) return { ready: true, fresh: true };
       try {
-        const stored = await browser.storage.local.get(LOCALE_CACHE_KEY);
-        const cache = stored?.[LOCALE_CACHE_KEY];
+        const cache = await _localeCacheGet(LOCALE_CACHE_KEY);
         const ready = !!cache && cache.schemaVersion === 2 && Object.keys(cache.langs || {}).length > 0;
         const fresh = ready && Date.now() - (cache.fetchedAt || 0) < 60 * 60 * 1000;
         return { ready, fresh };
@@ -160,17 +201,15 @@
    * briefly once instead of rendering the first page with English only.
    */
   async function readLocaleCache() {
-    if (typeof browser === "undefined" || browser == null || !browser.storage?.local) return null;
+    if (typeof browser === "undefined" || browser == null || (!browser.storage?.local && typeof indexedDB === "undefined")) return null;
     try {
-      let stored = await browser.storage.local.get(LOCALE_CACHE_KEY);
-      let cache = stored?.[LOCALE_CACHE_KEY] || null;
+      let cache = await _localeCacheGet(LOCALE_CACHE_KEY);
       if (!cache && !localeCacheWaitDone) {
         localeCacheWaitDone = true;
         const deadline = Date.now() + 4000;
         while (!cache && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 100));
-          stored = await browser.storage.local.get(LOCALE_CACHE_KEY);
-          cache = stored?.[LOCALE_CACHE_KEY] || null;
+          cache = await _localeCacheGet(LOCALE_CACHE_KEY);
         }
       }
       return cache?.schemaVersion === 2 ? cache : null;
@@ -252,7 +291,7 @@
       let stored = null;
       try {
         if (namespace === "extension" && this._isExtension()) {
-          const result = await browser.storage.local.get("lang");
+          const result = await browser.storage.local.get(LANG_STORAGE_KEY);
           stored = result?.lang ?? null;
         } else if (typeof localStorage !== "undefined") {
           stored = localStorage.getItem("lang");
@@ -311,10 +350,9 @@
 
     /** @private */
     async _doLoad(namespace, langHint) {
-      const lang = await this._detectLang(namespace, langHint);
+      const requestedLang = await this._detectLang(namespace, langHint);
       const base = this._resolveBase(namespace);
       const ns = namespace ?? "__default__";
-      const shortLang = lang.split("-")[0];
       const sharedBase = this._isExtension() ? browser.runtime.getURL("locales") : "/locales";
 
       // Extension pages can use translations refreshed by the background alarm.
@@ -323,12 +361,11 @@
       const cache = useCache ? await readLocaleCache() : null;
       const cached = (candidate, cacheNs) => cache?.langs?.[candidate]?.[cacheNs]?.content ?? null;
 
-      const langCandidates = getLangCandidates(lang);
-
       // Repo cache wins per key, but keys that only exist in the build are kept.
       // This covers translations added locally before they reach GitHub main.
       const mergeWithBuild = (packageData, cachedData) => (cachedData ? { ...(packageData || {}), ...cachedData } : packageData);
 
+      const langCandidates = getLangCandidates(requestedLang);
       const fetchWithFallback = async (base, file, cacheNs) => {
         for (const [index, candidate] of langCandidates.entries()) {
           const cachedData = cached(candidate, cacheNs);
@@ -344,21 +381,37 @@
         return { data: null, lang: null };
       };
 
-      const fetchFallback = async (base, file, cacheNs) => {
-        const cachedData = cached(this.fallbackLang, cacheNs);
-        const packageData = await this._fetch(`${base}/${this.fallbackLang}/${file}`);
-        return mergeWithBuild(packageData, cachedData);
-      };
+      const fetchCached = async (base, file, cacheNs, candidate) => mergeWithBuild(await this._fetch(`${base}/${candidate}/${file}`), cached(candidate, cacheNs));
 
-      const [sharedMain, sharedFallback, fetchedMain] = await Promise.all([
+      const fetchFallback = async (base, file, cacheNs) => fetchCached(base, file, cacheNs, this.fallbackLang);
+
+      const [sharedResult, sharedFallback, mainResult] = await Promise.all([
         fetchWithFallback(sharedBase, "shared.json", "shared"),
         fetchFallback(sharedBase, "shared.json", "shared"),
         fetchWithFallback(base, `${ns}.json`, ns),
       ]);
+      let sharedMain = sharedResult;
+      let fetchedMain = mainResult;
 
-      // Track the folder that actually served the namespace file; only when
-      // nothing resolved keep the legacy short code for the fallback check below.
-      this.lang = fetchedMain.lang ?? shortLang;
+      // Catalog codes are regions ("tr", "pt-BR") while folders use bare
+      // language tags ("tr", "pt"), so a valid selection can still miss above.
+      // A published catalog proves the language exists; load the first folder
+      // that actually has the namespace instead of falling back to English.
+      const catalog = useCache ? cache?.metadata?.content : null;
+      if (fetchedMain.data == null && catalog?.[requestedLang]?.extension === true) {
+        for (const candidate of langCandidates) {
+          const fetched = await fetchCached(base, `${ns}.json`, ns, candidate);
+          if (fetched == null) continue;
+          fetchedMain = { data: fetched, lang: candidate };
+          if (sharedMain.data == null) sharedMain = await fetchCached(sharedBase, "shared.json", "shared", candidate);
+          break;
+        }
+      }
+
+      // Track the folder that actually served the namespace file for the
+      // fallback check below. A published catalog language without a folder
+      // keeps its catalog code so it still falls back to English.
+      this.lang = fetchedMain.lang ?? (catalog?.[requestedLang]?.extension === true ? requestedLang : requestedLang.split("-")[0]);
       let main = fetchedMain.data;
 
       if (main == null) {
@@ -470,9 +523,11 @@
      */
     async setLang(lang, namespace) {
       const ns = namespace ?? this.activeNamespace;
+      // t() memoizes resolved strings, so the previous language would win.
+      this._cache.clear();
       if (this._isExtension() && ns === "extension") {
         try {
-          await browser.storage.local.set({ lang });
+          await browser.storage.local.set({ [LANG_STORAGE_KEY]: lang });
         } catch (e) {
           console.warn(`${LOG_PREFIX} Could not persist language to extension storage:`, e);
         }

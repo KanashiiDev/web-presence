@@ -7,6 +7,57 @@ const TE_FRESHNESS_CACHE_LIMIT = 8;
 const TE_VALIDATOR_VERSION = 1;
 let teFreshnessWriteChain = Promise.resolve();
 
+const TE_FRESHNESS_CACHE_DB_NAME = "translationEditorFreshness";
+const TE_FRESHNESS_CACHE_STORE_NAME = "freshnessCache";
+const TE_FRESHNESS_CACHE_DB_VERSION = 1;
+let _freshnessDbPromise = null;
+
+function _openFreshnessDB() {
+  if (_freshnessDbPromise) return _freshnessDbPromise;
+  _freshnessDbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(TE_FRESHNESS_CACHE_DB_NAME, TE_FRESHNESS_CACHE_DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(TE_FRESHNESS_CACHE_STORE_NAME)) {
+        db.createObjectStore(TE_FRESHNESS_CACHE_STORE_NAME, { keyPath: null });
+      }
+    };
+    req.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onclose = () => {
+        _freshnessDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = (e) => reject(e.target.error);
+    req.onblocked = () => reject(new Error("freshnessCache: IndexedDB blocked"));
+  }).catch((err) => {
+    _freshnessDbPromise = null;
+    return Promise.reject(err);
+  });
+  return _freshnessDbPromise;
+}
+
+async function _freshnessCacheGet(key) {
+  const db = await _openFreshnessDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_FRESHNESS_CACHE_STORE_NAME, "readonly");
+    const req = tx.objectStore(TE_FRESHNESS_CACHE_STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function _freshnessCachePut(key, value) {
+  const db = await _openFreshnessDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_FRESHNESS_CACHE_STORE_NAME, "readwrite");
+    const req = tx.objectStore(TE_FRESHNESS_CACHE_STORE_NAME).put(value, key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
 function teFreshnessCacheKey(enBlobSha, targetBlobSha, options = {}) {
   const validatorVersion = options.validatorVersion ?? TE_VALIDATOR_VERSION;
   const hashVersion = options.hashVersion ?? TE_HASH_VERSION;
@@ -27,8 +78,7 @@ function teFreshnessStoreIsValid(store) {
 
 async function teReadFreshnessCache(key) {
   try {
-    const stored = await browser.storage.local.get(TE_FRESHNESS_CACHE_KEY);
-    const store = stored?.[TE_FRESHNESS_CACHE_KEY];
+    const store = await _freshnessCacheGet(TE_FRESHNESS_CACHE_KEY);
     if (!teFreshnessStoreIsValid(store)) return null;
     const entry = store.entries[key];
     return entry?.validatorVersion === TE_VALIDATOR_VERSION && entry?.hashVersion === TE_HASH_VERSION ? entry : null;
@@ -43,14 +93,13 @@ async function teWriteFreshnessCache(key, value) {
   const entry = { ...value, validatorVersion: TE_VALIDATOR_VERSION, hashVersion: TE_HASH_VERSION, key, storedAt: Date.now() };
   teFreshnessWriteChain = teFreshnessWriteChain.then(async () => {
     try {
-      const stored = await browser.storage.local.get(TE_FRESHNESS_CACHE_KEY);
-      const current = stored?.[TE_FRESHNESS_CACHE_KEY];
+      const current = await _freshnessCacheGet(TE_FRESHNESS_CACHE_KEY);
       const entries = teFreshnessStoreIsValid(current) ? { ...current.entries } : Object.create(null);
       entries[key] = entry;
       const kept = Object.entries(entries)
         .sort((a, b) => (b[1]?.storedAt || 0) - (a[1]?.storedAt || 0))
         .slice(0, TE_FRESHNESS_CACHE_LIMIT);
-      await browser.storage.local.set({ [TE_FRESHNESS_CACHE_KEY]: { version: TE_FRESHNESS_CACHE_VERSION, entries: Object.fromEntries(kept) } });
+      await _freshnessCachePut(TE_FRESHNESS_CACHE_KEY, { version: TE_FRESHNESS_CACHE_VERSION, entries: Object.fromEntries(kept) });
     } catch (_err) {
       // Cache is best effort; a failed write must not block editing.
     }
@@ -65,6 +114,9 @@ async function teEvaluateNamespaceFreshness({ source, target, meta, sourceHashes
   const outdatedKeys = [];
   const unverifiedKeys = [];
 
+  // Only store per-key status for keys that need attention. "up-to-date" keys
+  // are implied by absence; consumers already default missing entries to
+  // "up-to-date". This keeps the cached entry small for large namespaces.
   for (const key of sourceKeys) {
     if (!(key in target)) continue;
     const currentSourceHash = sourceHashes && Object.prototype.hasOwnProperty.call(sourceHashes, key) ? sourceHashes[key] : await teHashSource(source[key], key);
@@ -73,13 +125,12 @@ async function teEvaluateNamespaceFreshness({ source, target, meta, sourceHashes
     if (accepted === undefined) {
       status = "unverified";
       unverifiedKeys.push(key);
+      keyStatus[key] = status;
     } else if (accepted !== currentSourceHash) {
       status = "outdated";
       outdatedKeys.push(key);
-    } else {
-      status = "up-to-date";
+      keyStatus[key] = status;
     }
-    keyStatus[key] = status;
   }
 
   const total = sourceKeys.length;

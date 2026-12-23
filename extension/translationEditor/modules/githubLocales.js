@@ -17,13 +17,95 @@ const TE_CONTENT_CACHE_VERSION = 1;
 const TE_CONTENT_CACHE_LIMIT = 80;
 let teContentCache = null;
 
+const TE_CONTENT_DB_NAME = "translationEditorLocales";
+const TE_CONTENT_STORE_NAME = "contentCache";
+const TE_CONTENT_DB_VERSION = 1;
+let _contentDbPromise = null;
+
+function _openContentDB() {
+  if (_contentDbPromise) return _contentDbPromise;
+  _contentDbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(TE_CONTENT_DB_NAME, TE_CONTENT_DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(TE_CONTENT_STORE_NAME)) {
+        db.createObjectStore(TE_CONTENT_STORE_NAME, { keyPath: null });
+      }
+    };
+    req.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onclose = () => {
+        _contentDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = (e) => reject(e.target.error);
+    req.onblocked = () => reject(new Error("contentCache: IndexedDB blocked"));
+  }).catch((err) => {
+    _contentDbPromise = null;
+    return Promise.reject(err);
+  });
+  return _contentDbPromise;
+}
+
+const TE_LOCALE_CACHE_DB_NAME = "translationEditorLocaleCache";
+const TE_LOCALE_CACHE_STORE_NAME = "localeCache";
+const TE_LOCALE_CACHE_DB_VERSION = 1;
+let _localeCacheDbPromise = null;
+
+function _openLocaleCacheDB() {
+  if (_localeCacheDbPromise) return _localeCacheDbPromise;
+  _localeCacheDbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(TE_LOCALE_CACHE_DB_NAME, TE_LOCALE_CACHE_DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(TE_LOCALE_CACHE_STORE_NAME)) {
+        db.createObjectStore(TE_LOCALE_CACHE_STORE_NAME, { keyPath: null });
+      }
+    };
+    req.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onclose = () => {
+        _localeCacheDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = (e) => reject(e.target.error);
+    req.onblocked = () => reject(new Error("localeCache: IndexedDB blocked"));
+  }).catch((err) => {
+    _localeCacheDbPromise = null;
+    return Promise.reject(err);
+  });
+  return _localeCacheDbPromise;
+}
+
+async function _localeCacheGet(key) {
+  const db = await _openLocaleCacheDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_LOCALE_CACHE_STORE_NAME, "readonly");
+    const req = tx.objectStore(TE_LOCALE_CACHE_STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function _localeCacheRemove(key) {
+  const db = await _openLocaleCacheDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TE_LOCALE_CACHE_STORE_NAME, "readwrite");
+    const req = tx.objectStore(TE_LOCALE_CACHE_STORE_NAME).delete(key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
 // Called after a verified processor result: drop derived caches so the next
 // read goes through the immutable-ref path. The last verified manifest is kept
 // as the safe fallback if the API rate-limits or is offline.
 async function teInvalidateLocaleSnapshot() {
   // Keep immutable content entries: they are keyed by SHA and remain valid.
   try {
-    await browser.storage.local.remove(TE_LOCALE_CACHE_KEY);
+    await _localeCacheRemove(TE_LOCALE_CACHE_KEY);
   } catch (_err) {
     /* storage failures must not block editing */
   }
@@ -73,9 +155,33 @@ async function teReadContentCache() {
   if (teContentCache) return teContentCache;
   const empty = { schemaVersion: TE_CONTENT_CACHE_VERSION, entries: Object.create(null) };
   try {
-    const stored = await browser.storage.local.get(TE_CONTENT_CACHE_KEY);
-    const value = stored?.[TE_CONTENT_CACHE_KEY];
-    teContentCache = value?.schemaVersion === TE_CONTENT_CACHE_VERSION && value.entries && typeof value.entries === "object" ? value : empty;
+    const db = await _openContentDB();
+    const entries = await new Promise((resolve, reject) => {
+      const tx = db.transaction(TE_CONTENT_STORE_NAME, "readonly");
+      const store = tx.objectStore(TE_CONTENT_STORE_NAME);
+      const keysReq = store.getAllKeys();
+      const valsReq = store.getAll();
+      let keys;
+      let vals;
+      const tryResolve = () => {
+        if (keys === undefined || vals === undefined) return;
+        const parsed = Object.create(null);
+        for (let i = 0; i < keys.length; i++) {
+          parsed[keys[i]] = vals[i];
+        }
+        resolve(parsed);
+      };
+      keysReq.onsuccess = () => {
+        keys = keysReq.result;
+        tryResolve();
+      };
+      valsReq.onsuccess = () => {
+        vals = valsReq.result;
+        tryResolve();
+      };
+      keysReq.onerror = valsReq.onerror = () => reject(keysReq.error ?? valsReq.error);
+    });
+    teContentCache = { schemaVersion: TE_CONTENT_CACHE_VERSION, entries };
   } catch (_err) {
     teContentCache = empty;
   }
@@ -88,7 +194,27 @@ async function tePersistContentCache() {
     .slice(0, TE_CONTENT_CACHE_LIMIT);
   teContentCache.entries = Object.fromEntries(entries);
   try {
-    await browser.storage.local.set({ [TE_CONTENT_CACHE_KEY]: teContentCache });
+    const db = await _openContentDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(TE_CONTENT_STORE_NAME, "readwrite");
+      const store = tx.objectStore(TE_CONTENT_STORE_NAME);
+      const clearReq = store.clear();
+      clearReq.onsuccess = () => {
+        let pending = entries.length;
+        if (pending === 0) {
+          resolve();
+          return;
+        }
+        for (const [key, value] of entries) {
+          const putReq = store.put(value, key);
+          putReq.onsuccess = () => {
+            if (--pending === 0) resolve();
+          };
+          putReq.onerror = () => reject(putReq.error);
+        }
+      };
+      clearReq.onerror = () => reject(clearReq.error);
+    });
   } catch (_err) {
     /* cache is best effort */
   }
@@ -222,7 +348,7 @@ function teManifestIsValid(manifest) {
   return teManifestIsValidForBase(manifest, TE_LOCALES_RAW_ROOT);
 }
 
-async function teFetchManifest(force = false) {
+async function teFetchManifest(force = false, requireFresh = false) {
   const head = await teResolveLocalesHead(force);
   if (head.ok && head.sha) {
     try {
@@ -242,6 +368,7 @@ async function teFetchManifest(force = false) {
       if (typeof logWarn === "function") logWarn("[TranslationEditor]: manifest refresh failed:", err.message);
     }
   }
+  if (requireFresh) throw new Error("Fresh runtime manifest unavailable");
   if (teLastGoodManifest) return teLastGoodManifest;
   throw new Error("Runtime manifest unavailable and no verified snapshot is known");
 }
@@ -375,8 +502,7 @@ const TE_LOCALE_CACHE_KEY = "translationLocaleCache";
 
 async function teReadLocaleCache() {
   try {
-    const stored = await browser.storage.local.get(TE_LOCALE_CACHE_KEY);
-    const cache = stored[TE_LOCALE_CACHE_KEY] || null;
+    const cache = await _localeCacheGet(TE_LOCALE_CACHE_KEY);
     return cache?.schemaVersion === 2 ? cache : null;
   } catch (_err) {
     return null;
@@ -572,8 +698,8 @@ function teNamespaceRenames(container, namespace) {
   return TE_NAMESPACES.some((ns) => ns in legacy) ? null : legacy;
 }
 
-async function teLoadGithubRows(lang, namespace, allowMissingTarget = false) {
-  const manifest = await teFetchManifest();
+async function teLoadGithubRows(lang, namespace, allowMissingTarget = false, forceFresh = false) {
+  const manifest = await teFetchManifest(forceFresh);
   const normalizedLang = teNormalizeLang(lang);
   const [source, target, meta, sourceMeta] = await Promise.all([
     teFetchMainSource(namespace, manifest),
