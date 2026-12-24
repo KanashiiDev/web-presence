@@ -71,6 +71,7 @@
 
   const LOG_PREFIX = "[WEB PRESENCE - i18n]:";
   const LOCALE_CACHE_KEY = "translationLocaleCache";
+  const LOCALE_CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
   const LANG_STORAGE_KEY = "lang";
   let localeCacheWaitDone = false;
 
@@ -147,7 +148,7 @@
       try {
         const cache = await _localeCacheGet(LOCALE_CACHE_KEY);
         const ready = !!cache && cache.schemaVersion === 2 && Object.keys(cache.langs || {}).length > 0;
-        const fresh = ready && Date.now() - (cache.fetchedAt || 0) < 60 * 60 * 1000;
+        const fresh = ready && Date.now() - (cache.fetchedAt || 0) < LOCALE_CACHE_MAX_AGE_MS;
         return { ready, fresh };
       } catch {
         return { ready: true, fresh: true };
@@ -196,7 +197,7 @@
   }
 
   /**
-   * Read the hourly-refreshed locale cache. Extension contexts only.
+   * Read the periodically refreshed locale cache. Extension contexts only.
    * On a fresh install the background is still populating the cache, so wait
    * briefly once instead of rendering the first page with English only.
    */

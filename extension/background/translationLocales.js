@@ -1,10 +1,10 @@
-// Hourly refresh of snapshot-pinned GitHub locale files into browser.storage.local.
+// Periodic refresh of snapshot-pinned GitHub locale files into browser.storage.local.
 // i18n reads this cache first and falls back to the packaged locale files.
 
 const TE_LOCALE_CACHE_KEY = "translationLocaleCache";
 const TE_LOCALE_CACHE_VERSION = 2;
 const TE_LOCALE_ALARM_NAME = "translationLocaleUpdateCheck";
-const TE_LOCALE_CHECK_MINS = 60;
+const TE_LOCALE_CHECK_MINS = 6 * 60;
 const TE_LOCALES_REPO = { owner: "KanashiiDev", name: "web-presence-locales", branch: "main" };
 const TE_LOCALES_RAW_BASE = `https://raw.githubusercontent.com/${TE_LOCALES_REPO.owner}/${TE_LOCALES_REPO.name}`;
 const TE_MANIFEST_PATH = "runtime/manifest.json";
@@ -129,7 +129,17 @@ async function teMapWithLimit(items, limit, mapper) {
   return result;
 }
 
-async function teRefreshTranslationLocales() {
+let teLocaleRefreshInFlight = null;
+
+function teRefreshTranslationLocales() {
+  if (teLocaleRefreshInFlight) return teLocaleRefreshInFlight;
+  teLocaleRefreshInFlight = teRefreshTranslationLocalesNow().finally(() => {
+    teLocaleRefreshInFlight = null;
+  });
+  return teLocaleRefreshInFlight;
+}
+
+async function teRefreshTranslationLocalesNow() {
   const langStored = await browser.storage.local.get("lang");
   const previous = await _localeCacheGet(TE_LOCALE_CACHE_KEY);
   const hasCurrentCache = !!previous && previous.schemaVersion === TE_LOCALE_CACHE_VERSION && previous.repo === TE_LOCALES_RAW_BASE;
@@ -274,13 +284,11 @@ async function teSetupTranslationLocalesAlarm() {
     }
   }
 
-  // First run (or a stale cache) must be fully populated before the rest of the
-  // background work starts, so the very first page already sees translations.
+  // Refresh in the background so a slow network does not delay background startup.
   const cache = await _localeCacheGet(TE_LOCALE_CACHE_KEY);
   const isFresh = cache?.schemaVersion === TE_LOCALE_CACHE_VERSION && Date.now() - (cache.fetchedAt || 0) < TE_LOCALE_CHECK_MINS * 60 * 1000;
   if (!isFresh) {
-    const refresh = teRefreshTranslationLocales().catch((err) => logError("[TranslationLocales]: initial refresh failed:", err));
-    await Promise.race([refresh, new Promise((resolve) => setTimeout(resolve, 15000))]);
+    teRefreshTranslationLocales().catch((err) => logError("[TranslationLocales]: initial refresh failed:", err));
   }
 }
 
