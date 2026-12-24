@@ -27,7 +27,7 @@ async function loadHistory() {
       const compressed = req.result;
       if (!compressed || !compressed.length) return resolve([]);
       try {
-        const decompressed = pako.inflate(compressed, { to: "string" });
+        const decompressed = pako.inflate(compressed, { toText: true });
         const data = JSON.parse(decompressed);
         resolve(Array.isArray(data.h) ? data.h : []);
       } catch (e) {

@@ -1,5 +1,5 @@
 /**
-* Tom Select v2.5.2
+* Tom Select v2.7.0
 * Licensed under the Apache License, Version 2.0 (the "License");
 */
 
@@ -265,7 +265,9 @@
 	    return result;
 	};
 
-	const code_points = [[0, 65535]];
+	// code_points without blocks that never fold: CJK Unified Ideographs, Yijing,
+	// Yi, Lisu, Vai, Hangul, surrogates and private use.
+	const folding_code_points = [[0x0000, 0x33FF], [0xA640, 0xABFF], [0xF900, 0xFFFF]];
 	const accent_pat = '[\u0300-\u036F\u{b7}\u{2be}\u{2bc}]';
 	let unicode_map;
 	let multi_char_reg;
@@ -302,7 +304,8 @@
 	    "p": "ƥᵽꝑꝓꝕρ",
 	    "q": "ꝗꝙɋ",
 	    "r": "ɍɽꝛꞧꞃ",
-	    "s": "ßȿꞩꞅʂ",
+	    "s": "ȿꞩꞅʂ",
+	    "ss": "ß",
 	    "t": "ŧƭʈⱦꞇ",
 	    "th": "þ",
 	    "tz": "ꜩ",
@@ -328,7 +331,7 @@
 	const initialize = (_code_points) => {
 	    if (unicode_map !== undefined)
 	        return;
-	    unicode_map = generateMap(code_points);
+	    unicode_map = generateMap(folding_code_points);
 	};
 	/**
 	 * Helper method for normalize a string
@@ -365,6 +368,11 @@
 	function* generator(code_points) {
 	    for (const [code_point_min, code_point_max] of code_points) {
 	        for (let i = code_point_min; i <= code_point_max; i++) {
+	            // Skip UTF-16 surrogate code units, which are not valid
+	            // Unicode scalar values on their own.
+	            if (i >= 0xD800 && i <= 0xDFFF) {
+	                continue;
+	            }
 	            let composed = String.fromCharCode(i);
 	            let folded = asciifold(composed);
 	            if (folded == composed.toLowerCase()) {
@@ -1238,18 +1246,18 @@
 	 * param query should be {}
 	 */
 	const getDom = query => {
-		if (query.jquery) {
-			return query[0];
-		}
-		if (query instanceof HTMLElement) {
-			return query;
-		}
-		if (isHtmlString(query)) {
-			const parser = new DOMParser();
-			const doc = parser.parseFromString(query.trim(), 'text/html');
-			return doc.body.firstChild;
-		}
-		return document.querySelector(query);
+	  if (query.jquery) {
+	    return query[0];
+	  }
+	  if (query instanceof HTMLElement) {
+	    return query;
+	  }
+	  if (isHtmlString(query)) {
+	    var tpl = document.createElement('template');
+	    tpl.innerHTML = query.trim(); // Never return a text node of whitespace as the result
+	    return tpl.content.firstChild;
+	  }
+	  return document.querySelector(query);
 	};
 	const isHtmlString = arg => {
 	  if (typeof arg === 'string' && arg.indexOf('<') > -1) {
@@ -1685,7 +1693,8 @@
 	  var init_textbox = () => {
 	    const data_raw = input.getAttribute(attr_data);
 	    if (!data_raw) {
-	      var value = input.value.trim() || '';
+	      var _input$value$trim, _input$value;
+	      var value = (_input$value$trim = input == null || (_input$value = input.value) == null ? void 0 : _input$value.trim()) != null ? _input$value$trim : '';
 	      if (!settings.allowEmptyOption && !value.length) return;
 	      const values = value.split(settings.delimiter);
 	      iterate(values, value => {
@@ -1725,6 +1734,7 @@
 	    this.isFocused = false;
 	    this.isInputHidden = false;
 	    this.isSetup = false;
+	    this.isDropdownContentStale = true;
 	    this.ignoreFocus = false;
 	    this.ignoreHover = false;
 	    this.hasOptions = false;
@@ -2023,13 +2033,6 @@
 	    self.close(false);
 	    self.inputState();
 	    self.isSetup = true;
-	    if (input.disabled) {
-	      self.disable();
-	    } else if (input.readOnly) {
-	      self.setReadOnly(true);
-	    } else {
-	      self.enable(); //sets tabIndex
-	    }
 	    self.on('change', this.onChange);
 	    addClasses(input, 'tomselected', 'ts-hidden-accessible');
 	    self.trigger('initialize');
@@ -2139,6 +2142,13 @@
 	    self.setupOptions(settings.options, settings.optgroups);
 	    self.setValue(settings.items || [], true); // silent prevents recursion
 
+	    if (self.input.disabled) {
+	      self.disable();
+	    } else if (self.input.readOnly) {
+	      self.setReadOnly(true);
+	    } else {
+	      self.enable(); //sets tabIndex
+	    }
 	    self.lastQuery = null; // so updated options will be displayed in dropdown
 	  }
 
@@ -2452,7 +2462,7 @@
 	    } else {
 	      value = option.dataset.value;
 	      if (typeof value !== 'undefined') {
-	        self.lastQuery = null;
+	        self.isDropdownContentStale = self.settings.hideSelected;
 	        self.addItem(value);
 	        if (self.settings.closeAfterSelect) {
 	          self.close();
@@ -2534,7 +2544,7 @@
 	  loadCallback(options, optgroups) {
 	    const self = this;
 	    self.loading = Math.max(self.loading - 1, 0);
-	    self.lastQuery = null;
+	    self.isDropdownContentStale = true;
 	    self.clearActiveOption(); // when new results load, focus should be on first option
 	    self.setupOptions(options, optgroups);
 	    self.refreshOptions(self.isFocused && !self.isInputHidden);
@@ -2814,14 +2824,19 @@
 	    var self = this;
 	    if (self.isDisabled || self.isReadOnly) return;
 	    self.ignoreFocus = true;
-	    if (self.control_input.offsetWidth) {
-	      self.control_input.focus();
-	    } else {
-	      self.focus_node.focus();
-	    }
+	    const focusTarget = this.control_input.offsetWidth ? this.control_input : this.focus_node;
+	    focusTarget.focus();
 	    setTimeout(() => {
 	      self.ignoreFocus = false;
-	      self.onFocus();
+	      // Fix https://github.com/orchidjs/tom-select/issues/806
+	      // Only proceed if this instance's element is still the active element. If Edge autofill
+	      // (or anything else) has moved focus to a different element in the interim, calling
+	      // onFocus() here would steal focus back and restart the cascade loop.
+	      const root = focusTarget.getRootNode();
+	      if (root.activeElement !== focusTarget) {
+	        return;
+	      }
+	      this.onFocus();
 	    }, 0);
 	  }
 
@@ -2854,14 +2869,12 @@
 	   */
 	  getSearchOptions() {
 	    var settings = this.settings;
-	    var sort = settings.sortField;
-	    if (typeof settings.sortField === 'string') {
-	      sort = [{
-	        field: settings.sortField
-	      }];
-	    }
+	    var fields = typeof settings.searchField === 'string' ? [settings.searchField] : settings.searchField;
+	    var sort = typeof settings.sortField === 'string' ? [{
+	      field: settings.sortField
+	    }] : settings.sortField;
 	    return {
-	      fields: settings.searchField,
+	      fields: fields,
 	      conjunction: settings.searchConjunction,
 	      sort: sort,
 	      nesting: settings.nesting
@@ -2887,7 +2900,7 @@
 	    }
 
 	    // perform search
-	    if (query !== self.lastQuery) {
+	    if (self.isDropdownContentStale || query !== self.lastQuery) {
 	      self.lastQuery = query;
 	      // temp fix for https://github.com/orchidjs/tom-select/issues/987
 	      // UI crashed when more than 30 same chars in a row, prevent search and return empt result
@@ -3053,6 +3066,7 @@
 	    });
 	    dropdown_content.innerHTML = '';
 	    append(dropdown_content, html);
+	    self.isDropdownContentStale = false;
 
 	    // highlight matching terms inline
 	    if (self.settings.highlight) {
@@ -3155,12 +3169,14 @@
 	    }
 	    const key = hash_key(data[self.settings.valueField]);
 	    if (key === null || self.options.hasOwnProperty(key)) {
+	      self.updateOption(data[self.settings.valueField], data);
 	      return false;
 	    }
 	    data.$order = data.$order || ++self.order;
+	    self.order = Math.max(self.order, data.$order); // options parsed from the <select> are numbered separately
 	    data.$id = self.inputId + '-opt-' + data.$order;
 	    self.options[key] = data;
-	    self.lastQuery = null;
+	    self.isDropdownContentStale = true;
 	    if (user_created) {
 	      self.userOptions[key] = user_created;
 	      self.trigger('option_add', key, data);
@@ -3194,6 +3210,7 @@
 	    var key = hash_key(data[this.settings.optgroupValueField]);
 	    if (key === null) return false;
 	    data.$order = data.$order || ++this.order;
+	    this.order = Math.max(this.order, data.$order);
 	    this.optgroups[key] = data;
 	    return key;
 	  }
@@ -3283,8 +3300,8 @@
 	      replaceNode(item, item_new);
 	    }
 
-	    // invalidate last query because we might have updated the sortField
-	    self.lastQuery = null;
+	    // we might have updated the sortField
+	    self.isDropdownContentStale = true;
 	  }
 
 	  /**
@@ -3297,7 +3314,7 @@
 	    self.uncacheValue(value);
 	    delete self.userOptions[value];
 	    delete self.options[value];
-	    self.lastQuery = null;
+	    self.isDropdownContentStale = true;
 	    self.trigger('option_remove', value);
 	    self.removeItem(value, silent);
 	  }
@@ -3317,7 +3334,7 @@
 	      }
 	    });
 	    this.options = this.sifter.items = selected;
-	    this.lastQuery = null;
+	    this.isDropdownContentStale = true;
 	    this.trigger('option_clear');
 	  }
 
@@ -3493,7 +3510,7 @@
 	    if (!item) return;
 	    var i, idx;
 	    const value = item.dataset.value;
-	    i = nodeIndex(item);
+	    i = nodeIndex(item, '.item');
 	    item.remove();
 	    if (item.classList.contains('active')) {
 	      idx = self.activeItems.indexOf(item);
@@ -3501,7 +3518,7 @@
 	      removeClasses(item, 'active');
 	    }
 	    self.items.splice(i, 1);
-	    self.lastQuery = null;
+	    self.isDropdownContentStale = true;
 	    if (!self.settings.persist && self.userOptions.hasOwnProperty(value)) {
 	      self.removeOption(value, silent);
 	    }
@@ -3582,7 +3599,7 @@
 	   */
 	  refreshItems() {
 	    var self = this;
-	    self.lastQuery = null;
+	    self.isDropdownContentStale = true;
 	    if (self.isSetup) {
 	      self.addItems(self.items);
 	    }
@@ -3657,17 +3674,16 @@
 	        if (!option_el) {
 	          option_el = getDom('<option value="' + escape_html(value) + '">' + escape_html(label) + '</option>');
 	        }
-
-	        // don't move empty option from top of list
-	        // fixes bug in firefox https://bugzilla.mozilla.org/show_bug.cgi?id=1725293
-	        if (option_el != empty_option) {
+	        if (!value) {
+	          self.input.prepend(option_el);
+	        } else {
 	          self.input.append(option_el);
 	        }
 	        selected.push(option_el);
 
 	        // marking empty option as selected can break validation
 	        // fixes https://github.com/orchidjs/tom-select/issues/303
-	        if (option_el != empty_option || has_selected > 0) {
+	        if (option_el != empty_option || has_selected > 0 || self.settings.mode == 'multi') {
 	          option_el.selected = true;
 	        }
 	        return option_el;
@@ -4006,24 +4022,19 @@
 	   * unbinds all event listeners so that it can
 	   * be garbage collected.
 	   */
-		destroy() {
-			var self = this;
-			var revertSettings = self.revertSettings;
-			self.trigger('destroy');
-			self.off();
-			self.wrapper.remove();
-			self.dropdown.remove();
-
-		
-			const parser = new DOMParser();
-			const doc = parser.parseFromString(revertSettings.innerHTML, 'text/html');
-			self.input.replaceChildren(...Array.from(doc.body.childNodes));
-
-			self.input.tabIndex = revertSettings.tabIndex;
-			removeClasses(self.input, 'tomselected', 'ts-hidden-accessible');
-			self._destroy();
-			delete self.input.tomselect;
-		}
+	  destroy() {
+	    var self = this;
+	    var revertSettings = self.revertSettings;
+	    self.trigger('destroy');
+	    self.off();
+	    self.wrapper.remove();
+	    self.dropdown.remove();
+	    self.input.innerHTML = revertSettings.innerHTML;
+	    self.input.tabIndex = revertSettings.tabIndex;
+	    removeClasses(self.input, 'tomselected', 'ts-hidden-accessible');
+	    self._destroy();
+	    delete self.input.tomselect;
+	  }
 
 	  /**
 	   * A helper method for rendering "item" and
@@ -4787,26 +4798,29 @@
 	 */
 
 	function remove_button (userOptions) {
+	  const self = this;
 	  const options = Object.assign({
-	    label: '&times;',
+	    label: '×',
 	    title: 'Remove',
 	    className: 'remove',
-	    append: true
+	    tabindex: -1,
+	    role: 'button',
+	    html: data => {
+	      var _data$tabindex;
+	      const el = document.createElement('div');
+	      el.className = data.className || '';
+	      el.title = data.title || '';
+	      el.setAttribute('role', data.role || 'button');
+	      el.tabIndex = (_data$tabindex = data.tabindex) != null ? _data$tabindex : -1;
+	      el.textContent = data.label || '';
+	      return el;
+	    }
 	  }, userOptions);
-
-	  //options.className = 'remove-single';
-	  var self = this;
-
-	  // override the render method to add remove button to each item
-	  if (!options.append) {
-	    return;
-	  }
-	  var html = '<a href="javascript:void(0)" class="' + options.className + '" tabindex="-1" title="' + escape_html(options.title) + '">' + options.label + '</a>';
 	  self.hook('after', 'setupTemplates', () => {
 	    var orig_render_item = self.settings.render.item;
 	    self.settings.render.item = (data, escape) => {
 	      var item = getDom(orig_render_item.call(self, data, escape));
-	      var close_button = getDom(html);
+	      var close_button = getDom(options.html(options));
 	      item.appendChild(close_button);
 	      addEvent(close_button, 'mousedown', evt => {
 	        preventDefault(evt, true);
@@ -4863,7 +4877,7 @@
 	}
 
 	/**
-	 * Plugin: "restore_on_backspace" (Tom Select)
+	 * Plugin: "virtual_scroll" (Tom Select)
 	 * Copyright (c) contributors
 	 *
 	 * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this
@@ -4882,11 +4896,17 @@
 	  const orig_canLoad = self.canLoad;
 	  const orig_clearActiveOption = self.clearActiveOption;
 	  const orig_loadCallback = self.loadCallback;
+	  const orig_load = self.load;
 	  var pagination = {};
 	  var dropdown_content;
 	  var loading_more = false;
 	  var load_more_opt;
 	  var default_values = [];
+	  var default_values_loaded = false;
+	  var default_pagination;
+	  var default_options = [];
+	  var html_values = [];
+	  var preload_requested = false;
 	  if (!self.settings.shouldLoadMore) {
 	    // return true if additional results should be loaded
 	    self.settings.shouldLoadMore = () => {
@@ -4918,7 +4938,7 @@
 
 	  // can we load more results for given query?
 	  const canLoadMore = query => {
-	    if (typeof self.settings.maxOptions === 'number' && dropdown_content.children.length >= self.settings.maxOptions) {
+	    if (self.settings.maxOptions !== null && typeof self.settings.maxOptions === 'number' && dropdown_content.children.length >= self.settings.maxOptions) {
 	      return false;
 	    }
 	    if (query in pagination && pagination[query]) {
@@ -4975,10 +4995,35 @@
 	    return canLoadMore(query);
 	  });
 
-	  // wrap the load
-	  self.hook('instead', 'loadCallback', (options, optgroups) => {
+	  // handle a load() response, knowing which query the request was originally issued for
+	  const loadCallbackForQuery = (query, was_loading_more, options, optgroups) => {
+	    loading_more = was_loading_more;
+
+	    // The response belongs to a query the user has since changed, so applying it would
+	    // overwrite the options displayed for the active query. Discard it, performing only the
+	    // loading bookkeeping loadCallback() would otherwise do. Reset the stored pagination for
+	    // the abandoned query - the load function may have already advanced it past pages that
+	    // were never applied - so a later request for the same query starts from the first page.
+	    if (query !== self.lastValue) {
+	      self.loading = Math.max(self.loading - 1, 0);
+	      if (!self.loading) {
+	        removeClasses(self.wrapper, self.settings.loadingClass);
+	      }
+	      pagination[query] = self.settings.firstUrl.call(self, query);
+
+	      // if the discarded response was the preload, allow preload() to run again
+	      if (query === '' && !default_values_loaded) {
+	        self.wrapper.classList.remove('preloaded');
+	      }
+	      loading_more = false;
+	      return;
+	    }
 	    if (!loading_more) {
-	      self.clearOptions(clearFilter);
+	      // When searching (non-empty query), keep selected items and HTML default options,
+	      // but remove preloaded remote options so they don't bleed into search results.
+	      // For empty query, use clearFilter (keeps default_values + items).
+	      const activeFilter = query !== '' ? (_option, value) => self.items.indexOf(value) >= 0 || html_values.indexOf(value) >= 0 : clearFilter;
+	      self.clearOptions(activeFilter);
 	    } else if (load_more_opt) {
 	      const first_option = options[0];
 	      if (first_option !== undefined) {
@@ -4986,7 +5031,75 @@
 	      }
 	    }
 	    orig_loadCallback.call(self, options, optgroups);
+
+	    // After the initial preload (empty query), snapshot default_values and option objects
+	    // so they can be restored when the user clears their search.
+	    if (!loading_more && !default_values_loaded && query === '') {
+	      default_values_loaded = true;
+	      default_values = Object.keys(self.options);
+	      default_pagination = pagination[''];
+	      default_options = Object.values(self.options);
+	    }
 	    loading_more = false;
+
+	    // A page can add nothing new to the dropdown (e.g. when all of its options are already
+	    // selected), leaving it too short to scroll. No scroll event would then request the
+	    // next page, so check straight away.
+	    if (self.isOpen) {
+	      loadMoreIfNeeded();
+	    }
+	  };
+
+	  // load the next page if the dropdown is scrolled near its end
+	  const loadMoreIfNeeded = () => {
+	    if (!self.settings.shouldLoadMore.call(self)) {
+	      return;
+	    }
+
+	    // !important: this will get checked again in load() but we still need to check here otherwise loading_more will be set to true
+	    if (!canLoadMore(self.lastValue)) {
+	      return;
+	    }
+
+	    // don't call load() too much
+	    if (loading_more) return;
+	    loading_more = true;
+	    self.load.call(self, self.lastValue);
+	  };
+
+	  // bind the query (and whether this request is loading more results) into the callback of
+	  // each load() request - loadCallback() alone cannot tell which request a response answers
+	  self.hook('instead', 'load', query => {
+	    const was_loading_more = loading_more;
+	    const outer_callback = self.loadCallback;
+	    self.loadCallback = (options, optgroups) => {
+	      loadCallbackForQuery(query, was_loading_more, options, optgroups);
+	    };
+	    try {
+	      return orig_load.call(self, query);
+	    } finally {
+	      self.loadCallback = outer_callback;
+	    }
+	  });
+
+	  // fallback for loadCallback() invoked directly rather than through a load() request
+	  self.hook('instead', 'loadCallback', (options, optgroups) => {
+	    loadCallbackForQuery(self.lastValue, loading_more, options, optgroups);
+	  });
+
+	  // track that a preload was requested, so recovery from a discarded preload response
+	  // doesn't issue empty-query requests when preloading was never enabled
+	  self.hook('before', 'preload', () => {
+	    preload_requested = true;
+	  });
+
+	  // as the “loading_more” element will be removed from the dropdown,
+	  // we activate the previous option if needed
+	  // to avoid the dropdown being scrolled back to the first one
+	  self.hook('before', 'refreshOptions', () => {
+	    if (self.activeOption && "option" !== self.activeOption.getAttribute("role")) {
+	      self.setActiveOption(self.activeOption.previousElementSibling);
+	    }
 	  });
 
 	  // add templates to dropdown
@@ -5014,8 +5127,37 @@
 	    }
 	  });
 
+	  // Restore preloaded options and pagination when clearing search
+	  const restoreDefaults = () => {
+	    if (!default_values_loaded) {
+	      // There is nothing to restore. If a preload was requested but its response was
+	      // discarded as stale (which removes the 'preloaded' class), request it again so the
+	      // first page is fetched; if a preload is still in flight, or was never requested at
+	      // all, do nothing - clearing the search must not issue requests of its own.
+	      if (preload_requested && !self.wrapper.classList.contains('preloaded') && self.isFocused) {
+	        self.preload();
+	      }
+	      return;
+	    }
+	    // Re-add preloaded option objects (clearOptions can only remove, not restore)
+	    self.addOptions(default_options);
+	    // Remove any search results that are not part of the preloaded defaults
+	    self.clearOptions(clearFilter);
+	    if (default_pagination) {
+	      pagination[''] = default_pagination;
+	    }
+	  };
+	  self.on('type', query => {
+	    if (query === '') {
+	      restoreDefaults();
+	      self.refreshOptions(false);
+	    }
+	  });
+	  self.on('dropdown_close', restoreDefaults);
+
 	  // add scroll listener and default templates
 	  self.on('initialize', () => {
+	    html_values = Object.keys(self.options);
 	    default_values = Object.keys(self.options);
 	    dropdown_content = self.dropdown_content;
 
@@ -5030,21 +5172,7 @@
 	    }, self.settings.render);
 
 	    // watch dropdown content scroll position
-	    dropdown_content.addEventListener('scroll', () => {
-	      if (!self.settings.shouldLoadMore.call(self)) {
-	        return;
-	      }
-
-	      // !important: this will get checked again in load() but we still need to check here otherwise loading_more will be set to true
-	      if (!canLoadMore(self.lastValue)) {
-	        return;
-	      }
-
-	      // don't call load() too much
-	      if (loading_more) return;
-	      loading_more = true;
-	      self.load.call(self, self.lastValue);
-	    });
+	    dropdown_content.addEventListener('scroll', loadMoreIfNeeded);
 	  });
 	}
 

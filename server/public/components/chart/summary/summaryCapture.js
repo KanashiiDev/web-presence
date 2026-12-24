@@ -44,6 +44,7 @@ function _buildCaptureOptions(token, activeWidth, layout, preset, panelElement) 
     useCORS: false,
     logging: false,
     proxy: `${location.origin}/proxy/${token}`,
+    validator: window.html2canvasExports.createDefaultValidator({ allowLocalhostProxy: true }),
 
     ignoreElements: (e) => e.classList.contains("summary-capture") || e.classList.contains("summary-back-btn") || e.id === "captureMenu",
 
