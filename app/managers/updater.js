@@ -230,19 +230,20 @@ function shouldUseReleaseChannel(currentVersion, newVersion, meta) {
   return false;
 }
 
-// Downloads + verifies runtime asar into staging; never touches active bundle (applied by bootstrap on next launch).
+// Downloads and verifies the runtime asar into staging; the active bundle is never touched (bootstrap applies it on next launch).
+// Returns "staged", "fallback" (binary channel applies), or "transient" (retry on next check, never blacklisted).
 // Temp file → size+sha256+signature → atomic promote. Metadata written after success; failed attempt preserves prior valid artifact, cleans temp. Windows rename can't replace existing file, so target is moved aside first.
 async function stageRuntimeUpdate(meta, assets) {
   const asset = assets.find((a) => a.name === meta.runtime.file);
   if (!asset) {
     log.warn(`[Updater] Runtime asset missing in release: ${meta.runtime.file}`);
-    return false;
+    return "fallback";
   }
 
   // Never re-download a failed-and-rolled-back version.
   if (isFailedVersion(meta.version)) {
     log.info(`[Updater] Skipping previously failed runtime version ${meta.version}`);
-    return false;
+    return "fallback";
   }
 
   const userData = app.getPath("userData");
@@ -341,7 +342,7 @@ async function stageRuntimeUpdate(meta, assets) {
     }
 
     log.info(`[Updater] Runtime update ${meta.version} staged - will apply on next launch`);
-    return true;
+    return "staged";
   } catch (err) {
     clearTimeout(timeout);
     log.error(`[Updater] Runtime staging failed: ${err.message}`);
@@ -366,21 +367,19 @@ async function stageRuntimeUpdate(meta, assets) {
 
     if (isIntegrityError(err)) {
       recordFailedVersion(meta.version);
-    } else {
-      log.info(`[Updater] Transient failure for ${meta.version}, not blacklisting: ${err.message}`);
+      return "fallback";
     }
-    return false;
+    log.info(`[Updater] Transient failure for ${meta.version}, not blacklisting: ${err.message}`);
+    return "transient";
   }
 }
 
-// Integrity failure (checksum/signature/size/embedded-version) → blacklist version. Transient (network/timeout/HTTP) does not.
+// Integrity failure (checksum/signature) blacklists the version. Transient failures (network/timeout/HTTP/size) retry on the next check.
 function isIntegrityError(err) {
   const msg = err?.message ?? "";
   return (
     msg.includes("Checksum mismatch") ||
     msg.includes("signature verification failed") ||
-    msg.includes("Size mismatch") ||
-    msg.includes("Embedded version") ||
     msg.includes("Malformed update signature") ||
     msg.includes("Release is unsigned") ||
     msg.includes("Release is not signed")
@@ -757,8 +756,12 @@ async function _checkForUpdates(method, source) {
     // Runtime channel only when policy allows (shouldUseReleaseChannel logs its reason).
     const useReleaseChannel = meta ? shouldUseReleaseChannel(current, release.version, meta) : false;
     if (meta && !useReleaseChannel) {
-      const staged = await stageRuntimeUpdate(meta, release.assets);
-      if (staged) return;
+      const result = await stageRuntimeUpdate(meta, release.assets);
+      if (result === "staged") return;
+      if (result === "transient") {
+        log.info(`[Updater] Runtime update ${meta.version} deferred after a transient failure - retrying on next check`);
+        return;
+      }
       log.warn("[Updater] Falling back to binary update channel");
     } else if (meta) {
       log.info(`[Updater] Release channel selected for ${release.version}`);
@@ -871,14 +874,25 @@ async function runManualUpdateCheck() {
     // Runtime channel only when policy allows (shouldUseReleaseChannel logs its reason).
     const useReleaseChannel = meta ? shouldUseReleaseChannel(current, release.version, meta) : false;
     if (meta && !useReleaseChannel) {
-      let ready = alreadyStaged;
+      let result = "staged";
       if (alreadyStaged) {
         log.info(`[Updater] Version ${meta.version} already staged - not re-downloading`);
       } else {
-        ready = await stageRuntimeUpdate(meta, release.assets);
+        result = await stageRuntimeUpdate(meta, release.assets);
       }
-      if (ready) {
+      if (result === "staged") {
         _showRuntimeStaged(meta.version);
+        return;
+      }
+      if (result === "transient") {
+        dialog.showMessageBox({
+          type: "error",
+          buttons: ["OK"],
+          title: "Web Presence Bridge - Update Check Failed",
+          message: `Version ${meta.version} could not be downloaded.`,
+          detail: "The update download failed. Please try again later.",
+          icon: icons.message,
+        });
         return;
       }
       log.warn("[Updater] Falling back to binary update channel");
