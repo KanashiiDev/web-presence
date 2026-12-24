@@ -390,11 +390,10 @@ async function fetchLatestVersion() {
 
 async function onboardingRenderPlatform() {
   const version = await fetchLatestVersion();
-  const eyebrow = onboardingMake("span", "onboarding-eyebrow", "Platform");
-  const title = onboardingMake("h2", "onboarding-title", "Download the desktop app");
-  title.tabIndex = -1;
+  const eyebrow = onboardingEyebrow("onboarding.step.platform");
+  const title = onboardingTitle("onboarding.platform.title");
   const { step, head, content } = onboardingCreateStepLayout("platform", eyebrow, title);
-  const body = onboardingMake("p", "onboarding-text", "Install Web Presence on your computer so activity can be detected automatically and sent to Discord.");
+  const body = onboardingText("onboarding.platform.body");
 
   const container = onboardingMake("div", "onboarding-platform-container");
 
