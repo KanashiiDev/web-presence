@@ -127,5 +127,6 @@ async function buildBackground(container) {
     bgExpandableSection.classList.toggle("hidden");
     btnExpand.classList.toggle("expanded");
     closeColorsModal();
+    closeGlobalActivitySettingsPanel();
   });
 }

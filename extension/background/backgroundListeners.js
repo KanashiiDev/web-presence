@@ -128,12 +128,17 @@ const handleSaveUserScript = async (req) => {
       await scriptManager.unregisterUserScript(scriptsList[prevIndex]);
 
       // Transfer old settings
-      const { parserSettings = {}, parserEnabledState = {} } = await browser.storage.local.get(["parserSettings", "parserEnabledState"]);
+      const {
+        parserSettings = {},
+        parserEnabledState = {},
+        [GLOBAL_SETTINGS_OPTOUT_KEY]: globalSettingsOptOut = {},
+      } = await browser.storage.local.get(["parserSettings", "parserEnabledState", GLOBAL_SETTINGS_OPTOUT_KEY]);
 
       const enableSettings = parserEnabledState[`enable_${previousId}`] !== false;
       const oldSettings = {
         [`enable_${previousId}`]: enableSettings,
         [`settings_${previousId}`]: parserSettings[`settings_${previousId}`],
+        globalOptOut: globalSettingsOptOut?.[previousId],
       };
 
       scriptsList.splice(prevIndex, 1);
@@ -201,6 +206,14 @@ const handleSaveUserScript = async (req) => {
       await browser.storage.local.set({ parserSettings });
     }
 
+    if (previousId && previousId !== scriptData.id) {
+      await removeGlobalSettingsStateForParser(previousId);
+      const { [GLOBAL_SETTINGS_OPTOUT_KEY]: globalSettingsOptOut = {} } = await browser.storage.local.get(GLOBAL_SETTINGS_OPTOUT_KEY);
+      if (_oldSettings.globalOptOut) {
+        await browser.storage.local.set({ [GLOBAL_SETTINGS_OPTOUT_KEY]: { ...globalSettingsOptOut, [scriptData.id]: _oldSettings.globalOptOut } });
+      }
+    }
+
     delete scriptData._oldSettings;
   }
 
@@ -263,6 +276,8 @@ const handleDeleteUserScript = async (req) => {
     delete parserSettings[settingsKey];
     await browser.storage.local.set({ parserSettings });
   }
+
+  await removeGlobalSettingsStateForParser(scriptsList[deleteIndex].id);
 
   // Delete from the list
   scriptsList.splice(deleteIndex, 1);
@@ -2192,7 +2207,9 @@ const setupListeners = () => {
         key === "userScriptsList" ||
         key === "parserSettings" ||
         key === "parserEnabledState" ||
-        key === "statusDisplayType"
+        key === "statusDisplayType" ||
+        key === GLOBAL_ACTIVITY_SETTINGS_KEY ||
+        key === GLOBAL_SETTINGS_OPTOUT_KEY
       ) {
         if (state.parserReloadDebounce) {
           clearTimeout(state.parserReloadDebounce);

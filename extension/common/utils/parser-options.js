@@ -19,6 +19,102 @@ const DEFAULT_PARSER_OPTIONS = {
   customPlaceholderUrl: { type: "text", value: "" },
 };
 
+const GLOBAL_ACTIVITY_SETTINGS_KEY = "globalActivitySettings";
+const GLOBAL_SETTINGS_OPTOUT_KEY = "globalSettingsOptOut";
+
+function normalizeGlobalActivitySettings(rawSettings) {
+  const normalized = Object.fromEntries(Object.entries(DEFAULT_PARSER_OPTIONS).map(([key, option]) => [key, { type: option.type, value: option.value }]));
+
+  if (!rawSettings || typeof rawSettings !== "object") return normalized;
+
+  for (const [key, option] of Object.entries(normalized)) {
+    const stored = rawSettings[key];
+    if (stored && typeof stored === "object" && "value" in stored) {
+      option.value = stored.value;
+    }
+  }
+
+  return normalized;
+}
+
+function getGlobalOptionSection(key) {
+  if (!Object.hasOwn(DEFAULT_PARSER_OPTIONS, key)) return null;
+  return key.startsWith("custom") ? "custom" : "common";
+}
+
+function getGlobalSettingsOptOutState(value) {
+  if (value === true) return { common: true, custom: true };
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return { common: value.common === true, custom: value.custom === true };
+  }
+  return { common: false, custom: false };
+}
+
+function setGlobalSettingsSectionOptOut(optOutMap, id, section, optedOut) {
+  const updated = { ...(optOutMap && typeof optOutMap === "object" && !Array.isArray(optOutMap) ? optOutMap : {}) };
+  const state = getGlobalSettingsOptOutState(updated[id]);
+  state[section] = optedOut === true;
+  if (state.common || state.custom) {
+    updated[id] = { common: state.common, custom: state.custom };
+  } else {
+    delete updated[id];
+  }
+  return updated;
+}
+
+async function removeGlobalSettingsStateForParser(id) {
+  if (!id) return;
+
+  const { [GLOBAL_SETTINGS_OPTOUT_KEY]: globalSettingsOptOut } = await browser.storage.local.get(GLOBAL_SETTINGS_OPTOUT_KEY);
+  if (!globalSettingsOptOut || typeof globalSettingsOptOut !== "object" || !Object.hasOwn(globalSettingsOptOut, id)) return;
+
+  delete globalSettingsOptOut[id];
+  await browser.storage.local.set({ [GLOBAL_SETTINGS_OPTOUT_KEY]: globalSettingsOptOut });
+}
+
+async function ensureGlobalActivitySettings() {
+  const stored = await browser.storage.local.get([GLOBAL_ACTIVITY_SETTINGS_KEY, GLOBAL_SETTINGS_OPTOUT_KEY, "parserSettings"]);
+  const hasGlobalSettings = stored[GLOBAL_ACTIVITY_SETTINGS_KEY] !== undefined;
+  const globalActivitySettings = normalizeGlobalActivitySettings(stored[GLOBAL_ACTIVITY_SETTINGS_KEY]);
+  const rawOptOut = stored[GLOBAL_SETTINGS_OPTOUT_KEY];
+  const globalSettingsOptOut = rawOptOut && typeof rawOptOut === "object" && !Array.isArray(rawOptOut) ? { ...rawOptOut } : {};
+  let optOutDirty = !rawOptOut || typeof rawOptOut !== "object" || Array.isArray(rawOptOut);
+
+  if (!hasGlobalSettings) {
+    const parserSettings = stored.parserSettings;
+    if (parserSettings && typeof parserSettings === "object") {
+      for (const [settingKey, entrySettings] of Object.entries(parserSettings)) {
+        if (!settingKey.startsWith("settings_") || !entrySettings || typeof entrySettings !== "object") continue;
+        const id = settingKey.slice("settings_".length);
+        const optOutState = getGlobalSettingsOptOutState(globalSettingsOptOut[id]);
+        let changed = false;
+
+        for (const [key, option] of Object.entries(DEFAULT_PARSER_OPTIONS)) {
+          const section = getGlobalOptionSection(key);
+          if (!section || optOutState[section]) continue;
+          const storedOption = entrySettings[key];
+          if (storedOption && typeof storedOption === "object" && storedOption.value !== option.value) {
+            optOutState[section] = true;
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          globalSettingsOptOut[id] = optOutState.common && optOutState.custom ? true : { common: optOutState.common, custom: optOutState.custom };
+          optOutDirty = true;
+        }
+      }
+    }
+  }
+
+  const updates = {};
+  if (!hasGlobalSettings) updates[GLOBAL_ACTIVITY_SETTINGS_KEY] = globalActivitySettings;
+  if (optOutDirty) updates[GLOBAL_SETTINGS_OPTOUT_KEY] = globalSettingsOptOut;
+  if (Object.keys(updates).length) await browser.storage.local.set(updates);
+
+  return { globalActivitySettings, globalSettingsOptOut };
+}
+
 function applyParserOptionLabels() {
   for (const key of Object.keys(DEFAULT_PARSER_OPTIONS)) {
     DEFAULT_PARSER_OPTIONS[key].label = i18n.t(`parserOptions.${key}`);

@@ -188,6 +188,8 @@ function createDeleteButton(id, title, domain, addListener, onDeleted) {
       parserList: updatedParserList,
     });
 
+    await removeGlobalSettingsStateForParser(parserId);
+
     if (Array.isArray(window.parsers?.[domain])) {
       window.parsers[domain] = window.parsers[domain].filter((p) => p.id !== parserId);
     }

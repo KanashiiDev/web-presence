@@ -141,6 +141,7 @@ const sectionManager = {
         parserFilterState.selectedTags.clear();
         parserTagFilterResetBtn?.classList.remove("filter-active");
         exitCleaningMode();
+        await renderList();
         filterList();
         await activateSimpleBar("siteList");
         await destroyOtherSimpleBars("siteList");
@@ -537,12 +538,20 @@ const popupModule = {
         }
 
         // Close Background Image Settings
-        const btnExpandEl = document.querySelector(".bg-expand-btn");
+        const btnExpandEl = document.querySelector(".bg-url-wrapper .bg-expand-btn");
         const bgExpandableSectionEl = document.querySelector(".bg.expandable-section");
         if (btnExpandEl && bgExpandableSectionEl) {
-          if (!bgExpandableSectionEl.contains(e.target) && e.target !== btnExpandEl) {
+          if (!bgExpandableSectionEl.contains(e.target) && !btnExpandEl.contains(e.target)) {
             bgExpandableSectionEl.classList.add("hidden");
             btnExpandEl.classList.remove("expanded");
+          }
+        }
+        // Close Global Activity Settings
+        const globalActivityBtnEl = document.querySelector(".global-activity-settings-wrapper .bg-expand-btn");
+        const globalActivityExpandableSectionEl = document.querySelector("#globalActivityExpandableSection");
+        if (globalActivityBtnEl && globalActivityExpandableSectionEl) {
+          if (!globalActivityExpandableSectionEl.contains(e.target) && !globalActivityBtnEl.contains(e.target)) {
+            closeGlobalActivitySettingsPanel();
           }
         }
         // Close Color Settings

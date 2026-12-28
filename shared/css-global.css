@@ -643,8 +643,10 @@ html.setup-dialog-open #mainFooterButtons {
 
 .settings-option-tip {
   pointer-events: all;
-  margin: 6px;
+  margin: -1px 5px;
+  position: relative;
   font-family: monospace;
+  top: -2px;
   font-size: 8px;
   font-weight: 400;
   background: var(--foreground-color-300);
@@ -652,8 +654,8 @@ html.setup-dialog-open #mainFooterButtons {
   display: inline-block;
   width: 10px;
   height: 10px;
-  text-align: center;
   padding: 2px;
+  text-align: center;
   cursor: pointer;
 }
 

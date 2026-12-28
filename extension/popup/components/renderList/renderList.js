@@ -38,9 +38,10 @@ async function renderList(filteredList = null, isSearch = null) {
 
   const { addListener, removeAll } = createListenerManager();
 
-  const [{ parserEnabledState = {} }, { parserSettings = {} }] = await Promise.all([
+  const [{ parserEnabledState = {} }, { parserSettings = {} }, { globalActivitySettings, globalSettingsOptOut }] = await Promise.all([
     browser.storage.local.get("parserEnabledState"),
     browser.storage.local.get("parserSettings"),
+    ensureGlobalActivitySettings(),
   ]);
 
   let anySettingsDirty = false;
@@ -57,6 +58,8 @@ async function renderList(filteredList = null, isSearch = null) {
       entry,
       parserEnabledState,
       parserSettings,
+      globalActivitySettings,
+      globalSettingsOptOut,
       container,
       tabHostname,
       tabPath,

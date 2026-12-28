@@ -131,6 +131,8 @@ async function loadParserList() {
       await state.parserListLoading;
     }
 
+    await ensureGlobalActivitySettings();
+
     const { userParserSelectors = [], userScriptsList = [] } = await browser.storage.local.get(["userParserSelectors", "userScriptsList"]);
     logInfo(`Loaded ${userParserSelectors.length} selector, ${userScriptsList.length} userscript parsers`);
 
@@ -190,13 +192,27 @@ async function getParserSettings(parserId) {
       return cached;
     }
 
-    const { parserSettings = {}, statusDisplayType } = await browser.storage.local.get(["parserSettings", "statusDisplayType"]);
+    const {
+      parserSettings = {},
+      statusDisplayType,
+      globalActivitySettings,
+      globalSettingsOptOut,
+    } = await browser.storage.local.get(["parserSettings", "statusDisplayType", GLOBAL_ACTIVITY_SETTINGS_KEY, GLOBAL_SETTINGS_OPTOUT_KEY]);
 
     const parserKey = `settings_${parserId}`;
     const rawSettings = parserSettings?.[parserKey] ?? {};
 
     const parsedSettings =
       typeof rawSettings === "object" && rawSettings !== null ? Object.fromEntries(Object.entries(rawSettings).map(([key, obj]) => [key, obj?.value])) : {};
+
+    if (globalActivitySettings && typeof globalActivitySettings === "object") {
+      const optOutState = getGlobalSettingsOptOutState(globalSettingsOptOut?.[parserId]);
+      const globalSettings = normalizeGlobalActivitySettings(globalActivitySettings);
+      for (const [key, option] of Object.entries(globalSettings)) {
+        const section = getGlobalOptionSection(key);
+        if (!section || !optOutState[section]) parsedSettings[key] = option.value;
+      }
+    }
 
     parsedSettings.statusDisplayType = statusDisplayType || "1";
 

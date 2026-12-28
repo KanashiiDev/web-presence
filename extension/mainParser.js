@@ -310,6 +310,8 @@ async function useSetting(id, key, label, type = "text", defaultValue = "", newV
 
 // Initialize all parser settings
 async function initializeAllParserSettings() {
+  await ensureGlobalActivitySettings();
+
   const { userScriptsList: storedUserScriptsList = [] } = await browser.storage.local.get("userScriptsList");
   const userScriptsList = Array.isArray(storedUserScriptsList) ? storedUserScriptsList : [];
 
@@ -1464,7 +1466,8 @@ async function cleanupOrphanSettingsAndEnables() {
       userParserSelectors = [],
       parserSettings = {},
       parserEnabledState = {},
-    } = await browser.storage.local.get(["userScriptsList", "userParserSelectors", "parserSettings", "parserEnabledState"]);
+      [GLOBAL_SETTINGS_OPTOUT_KEY]: globalSettingsOptOut = {},
+    } = await browser.storage.local.get(["userScriptsList", "userParserSelectors", "parserSettings", "parserEnabledState", GLOBAL_SETTINGS_OPTOUT_KEY]);
 
     // At least one of them must be filled
     if (!userScriptsList.length && !userParserSelectors.length) return;
@@ -1488,6 +1491,15 @@ async function cleanupOrphanSettingsAndEnables() {
       }
     }
     if (settingsDirty) await browser.storage.local.set({ parserSettings });
+
+    let optOutDirty = false;
+    for (const id of Object.keys(globalSettingsOptOut)) {
+      if (!validIds.has(id)) {
+        delete globalSettingsOptOut[id];
+        optOutDirty = true;
+      }
+    }
+    if (optOutDirty) await browser.storage.local.set({ [GLOBAL_SETTINGS_OPTOUT_KEY]: globalSettingsOptOut });
 
     // parserEnabledState cleanup
     let enableDirty = false;

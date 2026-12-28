@@ -761,7 +761,7 @@ footer {
 
 .parser-options .accordion-header svg {
   transform: rotate(90deg);
-  width: 38px;
+  width: 26px;
 }
 
 .parser-options .parser-tags {
@@ -775,6 +775,43 @@ footer {
   background: var(--foreground-color-300);
   padding: 5px;
   border-radius: var(--radius-default);
+}
+
+.parser-global-settings-note {
+  display: block;
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-default);
+  background: var(--foreground-color-300);
+  color: var(--text-color-muted);
+  font-size: var(--font-sm);
+}
+
+.parser-use-global-settings-btn,
+.parser-global-settings-note-text {
+  display: block;
+}
+
+.parser-use-global-settings-btn {
+  margin-top: 6px;
+}
+
+.global-activity-options.parser-options {
+  top: 0;
+  margin: 0;
+  padding: 0;
+  position: static;
+  z-index: auto;
+  opacity: 1;
+  display: block;
+  background: transparent;
+  grid-template-rows: none;
+  transition: none;
+}
+
+.global-activity.expandable-section {
+  height: 340px;
+  overflow-y: auto;
 }
 
 .settings-option,
@@ -794,9 +831,9 @@ footer {
 }
 
 .settings-option-info {
-  padding: 0 10px 4px;
   color: var(--text-color-muted);
   font-size: 10px;
+  display: block;
 }
 
 .settings-option label,
@@ -824,11 +861,6 @@ footer {
   gap: 4px;
   padding: 6px;
   position: relative;
-}
-
-.settings-option.bg-url-wrapper,
-.settings-option.color-section-wrapper {
-  gap: 0;
 }
 
 .settings-option .wiki-wrap,
@@ -1404,7 +1436,7 @@ body.cleaning-mode .selected .history-trash {
   position: absolute !important;
   top: 35px;
   right: 0;
-  background: var(--foreground-color-300);
+  background: var(--foreground-color-200);
   z-index: 1001;
   border-radius: var(--radius-default);
   box-shadow: 0 4px 12px var(--shadow-color);
