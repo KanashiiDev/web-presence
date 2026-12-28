@@ -37,14 +37,14 @@
 }:
 
 let
-  version = "3.5.0";
+  version = "3.6.0";
   # Source URLs & hashes 
   # Update these when releasing a new version.
   # Get hash with: nix-prefetch-url <url>
   sources = {
     x86_64-linux = fetchurl {
       url = "https://github.com/KanashiiDev/web-presence/releases/download/${version}/web-presence-${version}-x86_64.AppImage";
-      sha256 = "sha256-UuF3ycx6iLDTRUMvJPumgq0D9gEUBo6ngx2lvatXsnw=";
+      sha256 = "sha256-DTWWPIUD69jCD/5tM5KhKPui/Y9qo1fbZ/gpnNqbjFY=";
     };
   };
 
