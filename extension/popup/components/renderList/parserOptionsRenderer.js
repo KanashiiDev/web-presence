@@ -111,7 +111,7 @@ async function renderOption(key, mode, data, container, settingKey, addListener,
     for (const opt of values) {
       const optEl = Object.assign(document.createElement("option"), {
         value: opt.value,
-        textContent: await resolveLabel(opt.label, locales),
+        textContent: opt.labelKey ? i18n.t(opt.labelKey) : await resolveLabel(opt.label, locales),
       });
       if (opt.selected) optEl.selected = true;
       input.appendChild(optEl);

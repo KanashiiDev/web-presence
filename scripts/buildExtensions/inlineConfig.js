@@ -39,6 +39,7 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
     "ensureGlobalActivitySettings",
     "getGlobalOptionSection",
     "getGlobalSettingsOptOutState",
+    "getOptionComparableValue",
     "removeGlobalSettingsStateForParser",
     "normalize",
     "normalizeTitleAndArtist",
@@ -102,6 +103,7 @@ module.exports = function registerInlines(inlineUtilsFunctions) {
     "ensureGlobalActivitySettings",
     "getGlobalOptionSection",
     "getGlobalSettingsOptOutState",
+    "getOptionComparableValue",
     "parseUrlPattern",
     "regexFromString",
   ]);

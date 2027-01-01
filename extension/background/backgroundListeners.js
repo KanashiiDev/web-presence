@@ -2173,10 +2173,6 @@ const setupListeners = () => {
         }
       }
 
-      if (key === "historyRecordingEnabled") {
-        state.historyRecordingEnabled = change.newValue !== false;
-      }
-
       if (key === "webOnlyMode") {
         state.webOnlyMode = change.newValue === true;
       }
@@ -2207,7 +2203,6 @@ const setupListeners = () => {
         key === "userScriptsList" ||
         key === "parserSettings" ||
         key === "parserEnabledState" ||
-        key === "statusDisplayType" ||
         key === GLOBAL_ACTIVITY_SETTINGS_KEY ||
         key === GLOBAL_SETTINGS_OPTOUT_KEY
       ) {

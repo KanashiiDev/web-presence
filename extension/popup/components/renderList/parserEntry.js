@@ -123,11 +123,6 @@ function applyGlobalOptionsToControls(container, globalOptions) {
   });
 }
 
-function getOptionComparableValue(value) {
-  if (Array.isArray(value)) return value.find((item) => item.selected)?.value;
-  return value;
-}
-
 function sectionMatchesGlobal(options, globalOptions, section) {
   for (const [key, option] of Object.entries(globalOptions)) {
     if (getGlobalOptionSection(key) !== section) continue;

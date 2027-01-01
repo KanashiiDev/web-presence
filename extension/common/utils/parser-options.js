@@ -17,24 +17,45 @@ const DEFAULT_PARSER_OPTIONS = {
   customButton2Link: { type: "text", value: "" },
   customPlaceholder: { type: "checkbox", value: false },
   customPlaceholderUrl: { type: "text", value: "" },
+  statusDisplayType: {
+    type: "select",
+    value: [
+      { value: "0", label: "Source", labelKey: "settings.statusDisplayType.source", selected: false },
+      { value: "1", label: "Title", labelKey: "settings.statusDisplayType.title", selected: true },
+      { value: "2", label: "Details", labelKey: "settings.statusDisplayType.details", selected: false },
+    ],
+  },
 };
 
 const GLOBAL_ACTIVITY_SETTINGS_KEY = "globalActivitySettings";
 const GLOBAL_SETTINGS_OPTOUT_KEY = "globalSettingsOptOut";
 
 function normalizeGlobalActivitySettings(rawSettings) {
-  const normalized = Object.fromEntries(Object.entries(DEFAULT_PARSER_OPTIONS).map(([key, option]) => [key, { type: option.type, value: option.value }]));
+  const normalized = Object.fromEntries(
+    Object.entries(DEFAULT_PARSER_OPTIONS).map(([key, option]) => [
+      key,
+      {
+        type: option.type,
+        value: Array.isArray(option.value) ? option.value.map((item) => (item && typeof item === "object" ? { ...item } : item)) : option.value,
+      },
+    ]),
+  );
 
   if (!rawSettings || typeof rawSettings !== "object") return normalized;
 
   for (const [key, option] of Object.entries(normalized)) {
     const stored = rawSettings[key];
     if (stored && typeof stored === "object" && "value" in stored) {
-      option.value = stored.value;
+      option.value = Array.isArray(stored.value) ? stored.value.map((item) => (item && typeof item === "object" ? { ...item } : item)) : stored.value;
     }
   }
 
   return normalized;
+}
+
+function getOptionComparableValue(value) {
+  if (Array.isArray(value)) return value.find((item) => item.selected)?.value;
+  return value;
 }
 
 function getGlobalOptionSection(key) {
@@ -73,12 +94,56 @@ async function removeGlobalSettingsStateForParser(id) {
 }
 
 async function ensureGlobalActivitySettings() {
-  const stored = await browser.storage.local.get([GLOBAL_ACTIVITY_SETTINGS_KEY, GLOBAL_SETTINGS_OPTOUT_KEY, "parserSettings"]);
-  const hasGlobalSettings = stored[GLOBAL_ACTIVITY_SETTINGS_KEY] !== undefined;
-  const globalActivitySettings = normalizeGlobalActivitySettings(stored[GLOBAL_ACTIVITY_SETTINGS_KEY]);
+  const stored = await browser.storage.local.get([GLOBAL_ACTIVITY_SETTINGS_KEY, GLOBAL_SETTINGS_OPTOUT_KEY, "parserSettings", "statusDisplayType"]);
+  const rawGlobal = stored[GLOBAL_ACTIVITY_SETTINGS_KEY];
+  const hasGlobalSettings = rawGlobal !== undefined;
+  const globalActivitySettings = normalizeGlobalActivitySettings(rawGlobal);
+  const legacyStatusDisplayType = stored.statusDisplayType;
+  const hasStoredStatusDisplayType =
+    rawGlobal &&
+    typeof rawGlobal === "object" &&
+    rawGlobal.statusDisplayType &&
+    typeof rawGlobal.statusDisplayType === "object" &&
+    "value" in rawGlobal.statusDisplayType;
   const rawOptOut = stored[GLOBAL_SETTINGS_OPTOUT_KEY];
   const globalSettingsOptOut = rawOptOut && typeof rawOptOut === "object" && !Array.isArray(rawOptOut) ? { ...rawOptOut } : {};
   let optOutDirty = !rawOptOut || typeof rawOptOut !== "object" || Array.isArray(rawOptOut);
+  let globalSettingsDirty = false;
+  let updatedParserSettings = null;
+
+  if (!hasStoredStatusDisplayType && legacyStatusDisplayType !== undefined) {
+    const statusOption = globalActivitySettings.statusDisplayType;
+    const values = Array.isArray(statusOption?.value) ? statusOption.value : [];
+    const legacyValue = String(legacyStatusDisplayType);
+    const migratedStatusOption = values.some((item) => item.value === legacyValue)
+      ? {
+          ...statusOption,
+          value: values.map((item) => ({ ...item, selected: item.value === legacyValue })),
+        }
+      : null;
+
+    if (migratedStatusOption) {
+      globalActivitySettings.statusDisplayType = migratedStatusOption;
+      globalSettingsDirty = true;
+
+      if (stored.parserSettings && typeof stored.parserSettings === "object") {
+        for (const [settingKey, entrySettings] of Object.entries(stored.parserSettings)) {
+          if (!settingKey.startsWith("settings_") || !entrySettings || typeof entrySettings !== "object" || entrySettings.statusDisplayType) continue;
+          const id = settingKey.slice("settings_".length);
+          const optOutState = getGlobalSettingsOptOutState(globalSettingsOptOut[id]);
+          if (!optOutState.common) continue;
+          if (!updatedParserSettings) updatedParserSettings = { ...stored.parserSettings };
+          updatedParserSettings[settingKey] = {
+            ...entrySettings,
+            statusDisplayType: {
+              ...migratedStatusOption,
+              value: migratedStatusOption.value.map((item) => ({ ...item })),
+            },
+          };
+        }
+      }
+    }
+  }
 
   if (!hasGlobalSettings) {
     const parserSettings = stored.parserSettings;
@@ -93,7 +158,7 @@ async function ensureGlobalActivitySettings() {
           const section = getGlobalOptionSection(key);
           if (!section || optOutState[section]) continue;
           const storedOption = entrySettings[key];
-          if (storedOption && typeof storedOption === "object" && storedOption.value !== option.value) {
+          if (storedOption && typeof storedOption === "object" && getOptionComparableValue(storedOption.value) !== getOptionComparableValue(option.value)) {
             optOutState[section] = true;
             changed = true;
           }
@@ -108,9 +173,12 @@ async function ensureGlobalActivitySettings() {
   }
 
   const updates = {};
-  if (!hasGlobalSettings) updates[GLOBAL_ACTIVITY_SETTINGS_KEY] = globalActivitySettings;
+  if (!hasGlobalSettings || globalSettingsDirty) updates[GLOBAL_ACTIVITY_SETTINGS_KEY] = globalActivitySettings;
   if (optOutDirty) updates[GLOBAL_SETTINGS_OPTOUT_KEY] = globalSettingsOptOut;
+  if (updatedParserSettings) updates.parserSettings = updatedParserSettings;
   if (Object.keys(updates).length) await browser.storage.local.set(updates);
+
+  if (legacyStatusDisplayType !== undefined) await browser.storage.local.remove("statusDisplayType");
 
   return { globalActivitySettings, globalSettingsOptOut };
 }

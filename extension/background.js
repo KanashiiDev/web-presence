@@ -33,7 +33,6 @@ const state = {
   customStatusCaptureTimer: null,
   lastFm: { enabled: false, apiKey: "", apiSecret: "", sessionKey: "", sources: [] },
   rpcPaused: false,
-  historyRecordingEnabled: true,
   lastRpcClientId: null,
 };
 
@@ -42,7 +41,6 @@ const historyData = () => loadHistory();
 
 const historyMutex = createMutex();
 async function scheduleHistoryAdd(tabId, activityData) {
-  if (state.historyRecordingEnabled === false) return;
   // No history entries while the custom status owns the activity
   if (state.customStatusEnabled) return;
   if (!tabId || !Number.isInteger(tabId)) return;
@@ -194,27 +192,26 @@ async function getParserSettings(parserId) {
 
     const {
       parserSettings = {},
-      statusDisplayType,
       globalActivitySettings,
       globalSettingsOptOut,
-    } = await browser.storage.local.get(["parserSettings", "statusDisplayType", GLOBAL_ACTIVITY_SETTINGS_KEY, GLOBAL_SETTINGS_OPTOUT_KEY]);
+    } = await browser.storage.local.get(["parserSettings", GLOBAL_ACTIVITY_SETTINGS_KEY, GLOBAL_SETTINGS_OPTOUT_KEY]);
 
     const parserKey = `settings_${parserId}`;
     const rawSettings = parserSettings?.[parserKey] ?? {};
 
     const parsedSettings =
-      typeof rawSettings === "object" && rawSettings !== null ? Object.fromEntries(Object.entries(rawSettings).map(([key, obj]) => [key, obj?.value])) : {};
+      typeof rawSettings === "object" && rawSettings !== null
+        ? Object.fromEntries(Object.entries(rawSettings).map(([key, obj]) => [key, getOptionComparableValue(obj?.value)]))
+        : {};
 
     if (globalActivitySettings && typeof globalActivitySettings === "object") {
       const optOutState = getGlobalSettingsOptOutState(globalSettingsOptOut?.[parserId]);
       const globalSettings = normalizeGlobalActivitySettings(globalActivitySettings);
       for (const [key, option] of Object.entries(globalSettings)) {
         const section = getGlobalOptionSection(key);
-        if (!section || !optOutState[section]) parsedSettings[key] = option.value;
+        if (!section || !optOutState[section]) parsedSettings[key] = getOptionComparableValue(option.value);
       }
     }
-
-    parsedSettings.statusDisplayType = statusDisplayType || "1";
 
     if (state.parserMap?.[parserId]) {
       state.parserMap[parserId].settings = parsedSettings;
@@ -571,8 +568,9 @@ const sendCustomStatusUpdate = async () => {
       .slice(0, 2)
       .map((btn) => ({ text: truncate(String(btn.text).trim(), 32), link: String(btn.link) }));
 
-    // statusDisplayType follows the normal flow: root storage key, defaulting to "1" (STATE)
-    const { statusDisplayType } = await browser.storage.local.get("statusDisplayType");
+    const { globalActivitySettings } = await ensureGlobalActivitySettings();
+    const globalSettings = normalizeGlobalActivitySettings(globalActivitySettings);
+    const statusDisplayType = getOptionComparableValue(globalSettings.statusDisplayType?.value) ?? "1";
 
     const payload = {
       data: {
@@ -598,7 +596,7 @@ const sendCustomStatusUpdate = async () => {
           customButton1: false,
           customButton2: false,
           showTimeLeft: false,
-          statusDisplayType: statusDisplayType || "1",
+          statusDisplayType,
         },
       },
       clientId: state.customStatusClientId || "customStatus",
@@ -807,7 +805,7 @@ const updateRpc = async (data, tabId) => {
     }
 
     const parserSettings = await getParserSettings(parserId);
-    const defaultParserSettings = Object.fromEntries(Object.entries(DEFAULT_PARSER_OPTIONS).map(([key, option]) => [key, option.value]));
+    const defaultParserSettings = Object.fromEntries(Object.entries(DEFAULT_PARSER_OPTIONS).map(([key, option]) => [key, getOptionComparableValue(option.value)]));
     const activitySettings = {
       ...(defaultParserSettings && typeof defaultParserSettings === "object" ? defaultParserSettings : {}),
       ...(parserSettings && typeof parserSettings === "object" ? parserSettings : {}),
@@ -1180,7 +1178,7 @@ function buildActivityLocally(payload) {
   };
 
   // Status Display Type
-  activity.statusDisplayType = activitySettings.statusDisplayType;
+  activity.statusDisplayType = activitySettings.statusDisplayType ?? "1";
 
   // Large image
   if (activitySettings.customCover && activitySettings.customCoverUrl) {
@@ -1365,14 +1363,13 @@ const init = async () => {
     }
   }
 
-  const storageData = await browser.storage.local.get(["serverPort", "webOnlyMode", "discordWebPort", "activityPriority", "rpcPaused", "historyRecordingEnabled"]);
+  const storageData = await browser.storage.local.get(["serverPort", "webOnlyMode", "discordWebPort", "activityPriority", "rpcPaused"]);
   if (storageData.serverPort !== undefined) state.serverPort = storageData.serverPort;
   if (storageData.webOnlyMode !== undefined) state.webOnlyMode = storageData.webOnlyMode;
   if (storageData.discordWebPort !== undefined) state.discordWebPort = storageData.discordWebPort;
   if (Array.isArray(storageData.activityPriority)) state.activityPriority = storageData.activityPriority;
   if (storageData.rpcPaused === true) state.rpcPaused = true;
   syncPauseBadge(state.rpcPaused);
-  if (storageData.historyRecordingEnabled === false) state.historyRecordingEnabled = false;
 
   // Restore the custom status state and re-assert its activity if enabled
   await loadCustomStatusState();
