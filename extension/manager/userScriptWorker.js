@@ -261,6 +261,7 @@ class UserScriptManager {
     (async function () {
       // ---------- State ----------
       const trackState = {};
+      let __modeOverride = null;
       const __INTERVAL_DELAY = 4000;
       const __STATE_FALLBACK_MS = 11100;
       // Session nonce: lets mainParser.js tell registered scripts from page-forged postMessages.
@@ -899,11 +900,13 @@ class UserScriptManager {
         return null;
       };
       const __asNumberOrString = (value) => (typeof value === "number" || typeof value === "string" ? value : null);
+      const __asMode = (value) => (value === "listen" || value === "watch" || value === "play" ? value : null);
 
       // Takes the values the script left in scope (see updateTrackData) and normalizes them.
       function __applyTrackState(raw) {
         const finalLink = __asText(raw.songUrl) ?? __asText(raw.link);
 
+        __modeOverride = __asMode(raw.mode);
         trackState.title = __asText(raw.title);
         if (!trackState.title) {
           __userScriptLogOnce("info", "updateTrackData.noTitle", "title is empty, RPC update will be skipped", 10000);
@@ -933,7 +936,7 @@ class UserScriptManager {
           title: ${q(script.title || "Unknown")},
           locales: ${JSON.stringify(script.locales || null)},
           category: ${JSON.stringify(script.category || [])},
-          mode: ${q(script.mode || "listen")},
+          mode: __modeOverride || ${q(script.mode || "listen")},
           watchAutoDetect: ${watchAutoDetectLiteral},
           iframeSelectors: ${iframeSelectorsJson},
           isLibraryActivity: ${Boolean(script.storeScriptId)},
@@ -1000,6 +1003,7 @@ class UserScriptManager {
             duration: typeof duration === "undefined" ? null : duration,
             isPlaying: typeof isPlaying === "undefined" ? null : isPlaying,
             buttons: typeof buttons === "undefined" ? null : buttons,
+            mode: typeof mode === "undefined" ? null : mode,
           });
 
           const trackData = __buildTrackData();

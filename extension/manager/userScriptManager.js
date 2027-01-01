@@ -90,6 +90,7 @@ function buildLocaleTree(code, tableKeys, settings) {
 
 const LINT_FLASH_CLASS = "cm-lint-flash";
 const LINT_FLASH_DURATION = 700;
+const MESSAGE_SUCCESS_DURATION = 3000;
 const MAX_DOC_WORDS = 1500;
 const MAX_DOC_WORD_LENGTH = 40;
 const MAX_HINT_EXTRAS = 80;
@@ -1040,7 +1041,7 @@ class UserScriptUI {
     return true;
   }
 
-  async refreshList() {
+  async refreshList({ keepEditor = false } = {}) {
     const params = this.activeTab === "repo" ? { showOnlyStore: true } : this.activeTab === "edited" ? { showStoreParsers: true } : {};
     const listResp = await sendAction("listUserScripts", params);
 
@@ -1052,7 +1053,7 @@ class UserScriptUI {
     let list = listResp.list || [];
     if (this.activeTab === "edited") list = list.filter((script) => script._localEdited);
     const filteredList = this.filterList(list);
-    this.renderList(filteredList);
+    this.renderList(filteredList, { keepEditor });
     await this.restoreContext();
   }
 
@@ -1065,8 +1066,8 @@ class UserScriptUI {
     }
   }
 
-  renderList(list) {
-    this.hideEditor();
+  renderList(list, { keepEditor = false } = {}) {
+    if (!keepEditor) this.hideEditor();
     const editor = document.getElementById("editor");
     const workspace = document.querySelector(".usm-workspace");
     if (workspace && editor.parentElement !== workspace) workspace.appendChild(editor);
@@ -1209,6 +1210,7 @@ class UserScriptUI {
     // Favicon lazy load
     const allFavIcons = document.querySelectorAll(".script-favicon");
     loadFavIcons(allFavIcons);
+    if (keepEditor) this.syncSelectedItem();
     this.refreshListScroll();
   }
 
@@ -1440,6 +1442,8 @@ class UserScriptUI {
 
     if (!script?.code) document.getElementById("btnFormat").click();
 
+    clearTimeout(this._messageTimer);
+    this._messageTimer = null;
     document.getElementById("editorMsg").textContent = "";
     document.getElementById("editorMsg").classList = "";
     editor.hidden = false;
@@ -2185,6 +2189,8 @@ class UserScriptUI {
     editor.hidden = true;
     editor.setAttribute("current", "0");
     if (editorEmpty) editorEmpty.hidden = false;
+    clearTimeout(this._messageTimer);
+    this._messageTimer = null;
     document.getElementById("editorMsg").classList = "";
     this.editingId = null;
     this.editingScript = null;
@@ -2495,11 +2501,15 @@ class UserScriptUI {
     const response = await sendAction("saveUserScript", { script, previousId: this.editingId || null });
 
     if (response?.ok) {
+      const savedScript = response.script || script;
+      this.editingId = savedScript.id;
+      this.editingScript = savedScript;
+      document.getElementById("editor").setAttribute("current", savedScript.id);
       // Success refreshes the dirty state so list refresh / editor close paths
       // do not treat the saved content as unsaved changes.
       this._dirtyBaseline = this.snapshotEditorState();
       this.showMessage(i18n.t("userscript.editor.status.saved"), "success");
-      await this.refreshList();
+      await this.refreshList({ keepEditor: true });
       return true;
     }
     this.showMessage(
@@ -3884,9 +3894,18 @@ ${codeIndented}
   }
 
   showMessage(message, type = "info") {
+    clearTimeout(this._messageTimer);
+    this._messageTimer = null;
     const msgElement = document.getElementById("editorMsg");
     msgElement.textContent = message;
     msgElement.className = `message ${type}`;
+    if (type === "success") {
+      this._messageTimer = setTimeout(() => {
+        if (msgElement.textContent !== message) return;
+        msgElement.textContent = "";
+        msgElement.className = "";
+      }, MESSAGE_SUCCESS_DURATION);
+    }
   }
 }
 

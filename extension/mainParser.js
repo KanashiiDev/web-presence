@@ -305,6 +305,9 @@ async function useSetting(id, key, label, type = "text", defaultValue = "", newV
     scheduleSave(settingKey);
   }
 
+  if (type === "select" && Array.isArray(current.value)) {
+    return current.value.find((opt) => opt.selected)?.value;
+  }
   return current.value;
 }
 
@@ -416,7 +419,6 @@ window.registerParser = async function ({
   initOnly = false,
   skipSave = false,
   parserId,
-  ...rest
 }) {
   const domains = (Array.isArray(domain) ? domain : [domain]).filter(Boolean);
   if (!domains.length || typeof fn !== "function") return;
@@ -442,18 +444,13 @@ window.registerParser = async function ({
   const patternRegexes = (urlPatterns || []).map(parseUrlPattern);
 
   for (const d of domains) {
-    const existingUserScript = window.parsers[d]?.find((p) => p.id === id && p.userScript === userScript);
-    if (existingUserScript) {
-      existingUserScript.parse = fn;
-      if (title) existingUserScript.title = title;
-      Object.assign(existingUserScript, rest);
-      continue;
+    const existingIndex = window.parsers[d]?.findIndex((p) => p.id === id && p.userScript === userScript) ?? -1;
+    if (existingIndex === -1) {
+      if (!window.parsers[d]) window.parsers[d] = [];
+      if (window.parsers[d].some((p) => p.id === id)) continue;
     }
 
-    if (!window.parsers[d]) window.parsers[d] = [];
-    if (window.parsers[d].some((p) => p.id === id)) continue;
-
-    window.parsers[d].push({
+    const parser = {
       id,
       title,
       patterns: patternRegexes,
@@ -469,6 +466,7 @@ window.registerParser = async function ({
       iframeSelectors,
       iframeOrigins,
       isLibraryActivity,
+      userScript,
       parse: async () => {
         const needsIframe = iframeFn || iframeSelectors;
         if (needsIframe) {
@@ -639,7 +637,13 @@ window.registerParser = async function ({
         };
       },
       userAdd,
-    });
+    };
+
+    if (existingIndex >= 0) {
+      Object.assign(window.parsers[d][existingIndex], parser);
+    } else {
+      window.parsers[d].push(parser);
+    }
   }
 
   if (!userScript) {
